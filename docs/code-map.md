@@ -28,7 +28,7 @@ Drafted at Spec, 2026-12-05, against upstream `104e0d17c`. Nothing of the delta 
 |---|---|---|
 | `org.citra.citra_emu.saverelay` (new package under `src/android/app/src/main/java/org/citra/citra_emu/saverelay/`) | everything sync: the parts below | planned |
 | `saverelay/SaveRelayLink.kt` | the one place that calls save-relay's Kotlin wrapper (`org.saverelay.SaveRelay`) and implements its `SaveRelayHost` (HTTP through `HttpURLConnection` with save-relay's Android rules, credentials in app-private storage, folders) | planned (#2) |
-| `saverelay/AzaharLayout.kt` | title id to save folder and relay game `3ds-<title id>`; extdata only where save-relay#393 says; refuses bad ids and path escapes. Base: the Tandem import (GPL-3.0) | planned (#3) |
+| `saverelay/AzaharLayout.kt` | title id to save folder and relay game `3ds-<title id>`; lists a title's save files and its `00000001.metadata`; refuses bad ids and path escapes; extdata (where save-relay#393 says) still to come. Adapted from Tandem (GPL-3.0, `PEERS.md`) | layout present once the Tandem import PR merges; the rest planned (#3) |
 | `saverelay/SaveSet.kt` | lists a title's save files with hashes through `DocumentsTree`; stages an incoming save and swaps it in whole, never half | planned (#3, #4) |
 | `saverelay/SyncHooks.kt` | pull before start, push after quit, mark at launch, checkpoint on background, stale-mark clear at next start; registered through `EmulationLifecycleUtil` and the activity lifecycle | planned (#4, #12) |
 | `saverelay/Conflict.kt` | newest wins, the loser kept as a backup; backup list and restore | planned (#6) |

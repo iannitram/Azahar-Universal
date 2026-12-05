@@ -38,3 +38,4 @@ Checked and left out: MrQuackersHD/2DSync (GitHub reports no licence it recogniz
 
 | Here | From (repo and commit) | License | Credit |
 |---|---|---|---|
+| `src/android/app/src/main/java/org/citra/citra_emu/saverelay/AzaharLayout.kt`, `src/android/app/src/test/java/org/citra/citra_emu/saverelay/AzaharLayoutTest.kt` | YoruDev-Ryland/Tandem `android/app/src/main/kotlin/dev/tandem/app/modules/azahar/AzaharModule.kt`, its test and `modules/EmulatorModule.kt` (`Paths`), commit 2459b0a0b70b493a44a967e7da52208adc001fd9 | GPL-3.0 | the Tandem contributors; header in both files |

@@ -1,0 +1,83 @@
+# Code map
+
+This fork is upstream Azahar (`azahar-emu/azahar`, GPL-3.0) plus one delta: save-relay save sync in the Android app. This map covers only the delta and the upstream places it hooks into; everything else is upstream's and is not mapped here. The plan and the order of work: `ROADMAP.md`. Status words: `present` (on `master`) or `planned (#issue)`.
+
+Drafted at Spec, 2026-12-05, against upstream `104e0d17c`. Nothing of the delta is built yet.
+
+## Where the Android app lives (upstream, read only for us)
+
+| Path | What it is | Why we care |
+|---|---|---|
+| `src/android/app/build.gradle.kts` | the app's Gradle build: `namespace` `org.citra.citra_emu`, `applicationId` `org.azahar_emu.azahar`, minSdk 29, flavors `vanilla` and `googlePlay`, NDK 27, CMake at the repo root, a `downloadedJniLibsPath` for downloaded native libraries | #2 adds save-relay here; the app id question (Spec PR) changes `applicationId` |
+| `src/android/app/src/main/java/org/citra/citra_emu/` | the Kotlin front end | all of our code |
+| `.../activities/EmulationActivity.kt` | hosts a running game: `onCreate` (launch), `onNewIntent` (switch game: `NativeLibrary.stopEmulation()`), `onPause`/`onStop` (background), `onDestroy` (`isFinishing`: stop) | #4 pull before start and push after stop; #12 checkpoint on background |
+| `.../fragments/EmulationFragment.kt` | the in-game menu (`R.id.menu_exit` asks, then `EmulationLifecycleUtil.closeGame()`), `EmulationState.run/pause/stop` | #4 quit path, #12 pause path |
+| `.../utils/EmulationLifecycleUtil.kt` | shutdown and pause/resume hook lists | #4 registers its push here rather than editing upstream's call sites |
+| `.../NativeLibrary.kt` | JNI calls into the core (`stopEmulation`, `playTimeManagerGetCurrentTitleId`, ...) | title id of the running game |
+| `.../model/Game.kt` | a game in the list (`titleId`, `path`) and its launch intent | title id before launch |
+| `.../adapters/GameAdapter.kt` | the game list, its long-press menu and `getGameDirectories()`, which builds the save, extdata, update and DLC paths from the title id | the save path rule #3 must match; the game menu gets "Backups" (#6) and "Sync now" (S3) |
+| `.../utils/DocumentsTree.kt`, `CitraApplication.documentsTree` | the user folder, reached through the Storage Access Framework tree the player picked (`folderUriHelper`, `copyFile`, `renameFile`, `deleteDocument`) | #3 and #4 read and write saves only through this |
+| `.../features/settings/` (`model/CitraSettings.kt` sections, `ui/SettingsFragmentPresenter.kt`) | the settings screens, one `SECTION_*` per screen | #5 adds a Save sync section |
+| `.../fragments/LicensesFragment.kt` | the licences list | #2 adds save-relay (MIT) |
+| `src/android/app/src/main/jni/` | the C++ side of the app (`native.cpp`, `id_cache.cpp`) | not touched: save-relay's JNI ships inside its `.aar` |
+| `.github/workflows/build.yml` (job `android`, `.ci/android.sh`) | upstream's Android build | #8 adds a fork job beside it; upstream jobs stay |
+
+## Our delta (planned)
+
+| Module | Owns | Status |
+|---|---|---|
+| `org.citra.citra_emu.saverelay` (new package under `src/android/app/src/main/java/org/citra/citra_emu/saverelay/`) | everything sync: the parts below | planned |
+| `saverelay/SaveRelayLink.kt` | the one place that calls save-relay's Kotlin wrapper (`org.saverelay.SaveRelay`) and implements its `SaveRelayHost` (HTTP through `HttpURLConnection` with save-relay's Android rules, credentials in app-private storage, folders) | planned (#2) |
+| `saverelay/AzaharLayout.kt` | title id to save folder and relay game `3ds-<title id>`; extdata only where save-relay#393 says; refuses bad ids and path escapes. Base: the Tandem import (GPL-3.0) | planned (#3) |
+| `saverelay/SaveSet.kt` | lists a title's save files with hashes through `DocumentsTree`; stages an incoming save and swaps it in whole, never half | planned (#3, #4) |
+| `saverelay/SyncHooks.kt` | pull before start, push after quit, mark at launch, checkpoint on background, stale-mark clear at next start; registered through `EmulationLifecycleUtil` and the activity lifecycle | planned (#4, #12) |
+| `saverelay/Conflict.kt` | newest wins, the loser kept as a backup; backup list and restore | planned (#6) |
+| `features/settings/` Save sync section, `fragments/SaveSyncFragment.kt`, `res/` strings and layouts | sign-in, sign-out, the service and account shown | planned (#5) |
+| `src/android/app/src/test/java/org/citra/citra_emu/saverelay/` | JVM unit tests on a synthetic Azahar tree (invented title ids) and the service fakes | planned (#3, #4, #6) |
+| `.github/workflows/android-fork.yml` | the fork's Android build and unit tests, 3-day artifacts | planned (#8) |
+| `docs/save-relay.md`, `docs/upstream-sync.md`, `docs/device-gate.md` | how to bump save-relay, how to merge upstream, the owner's gate steps | planned (#2, #7, #9) |
+
+## How save-relay is linked (#2, save-relay#375)
+
+```
+Azahar-Universal APK (GPL-3.0)
+  org.citra.citra_emu.saverelay.*        our Kotlin (this repo)
+        |  calls
+        v
+  org.saverelay.SaveRelay / SaveRelayHost   save-relay's Kotlin wrapper  \
+  libsave_relay JNI (save_relay_jni.c)                                    > save-relay .aar (MIT), release asset
+  libsave_relay (Rust, --features ffi)                                   /   pinned tag + SHA-256
+        |  asks the host for
+        v
+  HTTP, credential store, folders        supplied by SaveRelayLink.kt
+```
+
+- The `.aar` is fetched by a Gradle task at a pinned save-relay release tag and checked against its SHA-256 before use (the same pattern as upstream's `downloadVulkanValidationLayers` task), then added as a `files(...)` `implementation` dependency. No save-relay source is copied into this repo.
+- save-relay is MIT; the combined app ships under GPL-3.0 with save-relay's licence and NOTICE in the licences screen and the APK.
+- Until save-relay#375 publishes the asset, issues build against a small stub of the wrapper's documented calls in the test source set only.
+
+## How it fits together
+
+```
+game list tap -> EmulationActivity.onCreate
+   -> SyncHooks.beforeStart(titleId): clear own stale mark, pull (Conflict decides), set mark
+   -> NativeLibrary run ... game plays ...
+   app to background -> SyncHooks.checkpoint(titleId): push, keep mark            (#12)
+   menu Exit / EmulationLifecycleUtil.closeGame -> SyncHooks.afterStop(titleId): push, clear mark   (#4)
+   no network or failure at any step -> local save untouched, plain notice        (M6)
+```
+
+## Platforms (R04)
+
+| Platform | 1.0 | Notes |
+|---|---|---|
+| Android | our delta | minSdk 29 (upstream's); the Galaxy Tab S12+ is the gate device; phone and tablet screens both (resolution independence) |
+| Windows, macOS, Linux | upstream only, no sync | built by upstream's CI as upstream ships it; desktop sync is #11, after 1.0, in `src/citra_qt/` |
+| iOS | none | after 1.0, if an Azahar iOS front end exists |
+
+## Rules that keep the delta small
+
+- New code goes in the `saverelay` package; upstream files get only the few calls that hook it in, so upstream merges (#7) stay easy.
+- Upstream's whitespace rules hold for every file we add (`hooks/pre-commit`, clang-format and ktlint in CI).
+- Licence headers: upstream's check (`.ci/license-header.rb`, run by `license-header.yml` on PRs to `master`) wants the Citra/Azahar header on every changed `.kt`. Our own new files say `// Copyright 2026 Azahar-Universal contributors`, `// Licensed under GPLv3 or any later version`, `// Refer to the LICENSE.txt file included.`; imported peer files keep their author's header. Both fail upstream's check by design (its own message allows that for code not by the Azahar team); #8 runs a fork variant that accepts these two forms.
+- No game data, saves, keys or dumps in any file, test or log (M14).

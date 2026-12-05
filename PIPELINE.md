@@ -4,7 +4,7 @@ Kind: fork (upstream: azahar-emu/azahar)
 Spec: SPEC.md   Roadmap: ROADMAP.md   Code map: docs/code-map.md
 Platforms: android (our delta); mac, windows, linux as upstream builds them
 Peers reviewed: never   (the list is in PEERS.md; the upstream is filled, peers come from a peer search at Spec)
-Notes: Public GitHub fork of a GPL-3.0 project; our delta is save-relay sync on Android only (save-relay M21). Upstream's AI policy forbids agent-made issues, PRs and comments there: post nothing upstream (AI-POLICY.md).
+Notes: SPEC.md, ROADMAP.md, PEERS.md (peers proposed), GLOSSARY.md and docs/code-map.md drafted 2026-12-05; stays at Spec until the owner approves SPEC.md and the peers. Public GitHub fork of a GPL-3.0 project; our delta is save-relay sync on Android only (save-relay M21). Upstream's AI policy forbids agent-made issues, PRs and comments there: post nothing upstream (AI-POLICY.md).
 
 ## The idea, in the owner's words
 

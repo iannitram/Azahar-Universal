@@ -10,7 +10,7 @@ The project's own words, one line each. `/grill-with-docs` adds to this during t
 | relay game | save-relay's name for one game on the service; for a 3DS title it is `3ds-<title id>`, the same on the tablet and the console | Azahar's game list entry |
 | user folder | Azahar's own folder on the tablet, picked by the player through Android's folder picker and reached through `DocumentsTree` | the app's private storage, where sign-in tokens live |
 | save folder | A title's save files under the user folder: `sdmc/Nintendo 3DS/<32 zeros>/<32 zeros>/title/<high>/<low>/data/00000001/`, plain files | the console's save archive, which the console app opens and commits |
-| extdata | A title's extra data folder (`.../extdata/00000000/<8 hex>/`); synced only for titles save-relay's 3DS layout map says need it | shared extdata, which is never synced |
+| extdata | A title's extra data folder (`.../extdata/00000000/<8 hex>/`); synced with every title's save, always (owner ruling 2026-12-05, M13) | shared extdata, which is never synced |
 | save set | All of one title's save files on one device, synced as a unit | a single save slot or a save state |
 | open-elsewhere mark (mark) | save-relay's small file on the service naming the device that has a game open; here it is set when a game starts and cleared only when it is quit | a lock: it never blocks, it only tells the other device |
 | checkpoint push | A push made when the app goes to the background with a game open; it keeps the mark (owner ruling "keep the lock until quit") | the push at quit, which clears the mark |

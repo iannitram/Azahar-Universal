@@ -16,7 +16,7 @@ library: iannitram/save-relay | MIT | the sync engine, linked into the Android b
 
 ## Peers
 
-Proposed by the peer search of 2026-12-05 (save-relay M21); **not yet approved by the owner**. This repo is GPL-3.0, so code under MIT, BSD, Zlib, Apache-2.0, GPL-2.0-or-later or GPL-3.0 may come in with its notice kept (`reference/peers.md`, "May their code come into ours?"). Each line says **code** (may be imported here) or **idea** (learn only). The same search fed save-relay's console app (save-relay#341); what fits save-relay's MIT licence is noted there, not here.
+From the peer search of 2026-12-05 (save-relay M21); **approved by the owner on 2026-12-05** (owner ruling 2026-12-05: "Approve all (Recommended)"). This repo is GPL-3.0, so code under MIT, BSD, Zlib, Apache-2.0, GPL-2.0-or-later or GPL-3.0 may come in with its notice kept (`reference/peers.md`, "May their code come into ours?"). Each line says **code** (may be imported here) or **idea** (learn only). The same search fed save-relay's console app (save-relay#341); what fits save-relay's MIT licence is noted there, not here.
 
 peer: YoruDev-Ryland/Tandem | GPL-3.0 | **code**: the only code that knows Azahar's Android save layout and `config.ini` (`android/.../modules/azahar/AzaharModule.kt` and its test); base for the save map (#3); its "hold incoming saves until the emulator closes" and 30-version history are ideas for #4 and #6
 peer: dwalker109/cloudpoint | MIT | **code** (console side, mostly for save-relay#341): Rust 3DS cloud save with a conflict screen, a backup before overwrite and a skip list of titles that cannot sync; the skip list is worth matching here

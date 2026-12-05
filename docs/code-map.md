@@ -8,7 +8,7 @@ Drafted at Spec, 2026-12-05, against upstream `104e0d17c`. Nothing of the delta 
 
 | Path | What it is | Why we care |
 |---|---|---|
-| `src/android/app/build.gradle.kts` | the app's Gradle build: `namespace` `org.citra.citra_emu`, `applicationId` `org.azahar_emu.azahar`, minSdk 29, flavors `vanilla` and `googlePlay`, NDK 27, CMake at the repo root, a `downloadedJniLibsPath` for downloaded native libraries | #2 adds save-relay here; the app id question (Spec PR) changes `applicationId` |
+| `src/android/app/build.gradle.kts` | the app's Gradle build: `namespace` `org.citra.citra_emu`, `applicationId` `org.azahar_emu.azahar` (`googlePlay`: `io.github.lime3ds.android`), minSdk 29, flavors `vanilla` and `googlePlay`, NDK 27, CMake at the repo root, a `downloadedJniLibsPath` for downloaded native libraries | #2 adds save-relay here; #15 gives both flavors our own `applicationId` (M11) |
 | `src/android/app/src/main/java/org/citra/citra_emu/` | the Kotlin front end | all of our code |
 | `.../activities/EmulationActivity.kt` | hosts a running game: `onCreate` (launch), `onNewIntent` (switch game: `NativeLibrary.stopEmulation()`), `onPause`/`onStop` (background), `onDestroy` (`isFinishing`: stop) | #4 pull before start and push after stop; #12 checkpoint on background |
 | `.../fragments/EmulationFragment.kt` | the in-game menu (`R.id.menu_exit` asks, then `EmulationLifecycleUtil.closeGame()`), `EmulationState.run/pause/stop` | #4 quit path, #12 pause path |
@@ -28,7 +28,7 @@ Drafted at Spec, 2026-12-05, against upstream `104e0d17c`. Nothing of the delta 
 |---|---|---|
 | `org.citra.citra_emu.saverelay` (new package under `src/android/app/src/main/java/org/citra/citra_emu/saverelay/`) | everything sync: the parts below | planned |
 | `saverelay/SaveRelayLink.kt` | the one place that calls save-relay's Kotlin wrapper (`org.saverelay.SaveRelay`) and implements its `SaveRelayHost` (HTTP through `HttpURLConnection` with save-relay's Android rules, credentials in app-private storage, folders) | planned (#2) |
-| `saverelay/AzaharLayout.kt` | title id to save folder and relay game `3ds-<title id>`; lists a title's save files and its `00000001.metadata`; refuses bad ids and path escapes; extdata (where save-relay#393 says) still to come. Adapted from Tandem (GPL-3.0, `PEERS.md`) | layout present once the Tandem import PR merges; the rest planned (#3) |
+| `saverelay/AzaharLayout.kt` | title id to save folder and relay game `3ds-<title id>`; lists a title's save files and its `00000001.metadata`; refuses bad ids and path escapes; every title's extdata too, always (M13, #16), still to come, with shared extdata refused. Adapted from Tandem (GPL-3.0, `PEERS.md`) | layout present once the Tandem import PR merges; the rest planned (#3, #16) |
 | `saverelay/SaveSet.kt` | lists a title's save files with hashes through `DocumentsTree`; stages an incoming save and swaps it in whole, never half | planned (#3, #4) |
 | `saverelay/SyncHooks.kt` | pull before start, push after quit, mark at launch, checkpoint on background, stale-mark clear at next start; registered through `EmulationLifecycleUtil` and the activity lifecycle | planned (#4, #12) |
 | `saverelay/Conflict.kt` | newest wins, the loser kept as a backup; backup list and restore | planned (#6) |

@@ -27,8 +27,8 @@ val abiFilter = listOf("arm64-v8a", "x86_64")
 
 val downloadedJniLibsPath = "${layout.buildDirectory.get().asFile.path}/downloadedJniLibs"
 
-// save-relay (MIT): the save sync library, built as libsave_relay.so for the ABIs below and called
-// through its Kotlin wrapper (org.saverelay). Where it comes from: app/save-relay.properties and
+// save-relay (MIT): the save sync library, libsave_relay.so for the ABIs below, called through its
+// Kotlin wrapper (org.saverelay). Where it comes from: app/save-relay.properties and
 // docs/save-relay.md.
 val saveRelayPin = Properties().apply {
     file("save-relay.properties").inputStream().use { load(it) }
@@ -54,20 +54,16 @@ val saveRelayMode = when {
     else -> "off"
 }
 
-// A save-relay tree: `include/`, `bindings/android/`, `LICENSE` and `NOTICE` at the same paths as in
-// the repository, whether it is a checkout or the unpacked release asset.
-val saveRelayRoot: File? = when (saveRelayMode) {
-    "local" -> saveRelayLocalDir
-    "release" -> File(saveRelayBuildDir, "release-${saveRelayPin.getProperty("version")}")
-    else -> null
-}
+// Local mode: the checkout's sources are used as they are, and cargo's `<abi>/libsave_relay.a` for
+// each ABI above goes here.
+val saveRelayLibDir = File(saveRelayBuildDir, "lib")
 
-// `<abi>/libsave_relay.a` for each ABI above.
-val saveRelayLibDir: File? = when (saveRelayMode) {
-    "local" -> File(saveRelayBuildDir, "lib")
-    "release" -> File(saveRelayRoot, "lib")
-    else -> null
-}
+// Release mode: the pinned .aar (libsave_relay.so for arm64-v8a and the compiled wrapper), used only
+// after its SHA-256 matched the pin.
+val saveRelayAar = File(
+    saveRelayBuildDir,
+    "save-relay-${saveRelayPin.getProperty("version")}-aarch64-linux-android.aar"
+)
 
 val saveRelayVersion: String = when (saveRelayMode) {
     "local" -> {
@@ -150,10 +146,10 @@ android {
                     // sizes
                     "-DENABLE_GDBSTUB=OFF" // Disable GDB stub
                 )
-                if (saveRelayRoot != null) {
+                if (saveRelayMode == "local") {
                     arguments(
-                        "-DSAVE_RELAY_DIR=${saveRelayRoot.absolutePath}",
-                        "-DSAVE_RELAY_LIB_DIR=${saveRelayLibDir!!.absolutePath}",
+                        "-DSAVE_RELAY_DIR=${saveRelayLocalDir!!.absolutePath}",
+                        "-DSAVE_RELAY_LIB_DIR=${saveRelayLibDir.absolutePath}",
                         "-DSAVE_RELAY_ABIS=${saveRelayRustTargets.keys.joinToString(";")}"
                     )
                 }
@@ -272,14 +268,16 @@ android {
         named("main") {
             // Set up path for downloaded native libraries
             jniLibs.srcDir(downloadedJniLibsPath)
-            if (saveRelayRoot != null) {
-                // The Kotlin wrapper, used from the save-relay tree as it is (not copied here).
-                java.srcDir(File(saveRelayRoot, "bindings/android/src/main/kotlin"))
+            if (saveRelayMode == "local") {
+                // The Kotlin wrapper, used from the checkout as it is (not copied here).
+                java.srcDir(File(saveRelayLocalDir, "bindings/android/src/main/kotlin"))
+            }
+            if (saveRelayMode != "off") {
                 // Its LICENSE and NOTICE, as assets/licenses/save-relay/.
                 assets.srcDir(File(saveRelayBuildDir, "assets"))
             }
         }
-        if (saveRelayRoot != null) {
+        if (saveRelayMode != "off") {
             named("androidTest") {
                 java.srcDir("src/androidTest/saveRelay")
             }
@@ -306,6 +304,10 @@ dependencies {
     implementation("io.coil-kt:coil:2.7.0")
     implementation("org.ini4j:ini4j:0.5.4")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.2")
+
+    if (saveRelayMode == "release") {
+        implementation(files(saveRelayAar).builtBy("verifySaveRelay"))
+    }
 
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
@@ -337,7 +339,8 @@ tasks.named("preBuild") {
     dependsOn(unzipVulkanValidationLayers)
 }
 
-// save-relay: its static library for each ABI, then its LICENSE and NOTICE as assets.
+// save-relay: in local mode its static library for each ABI (CMake links it with the JNI glue), in
+// release mode the verified .aar; then its LICENSE and NOTICE as assets.
 val prepareSaveRelay: TaskProvider<*>? = when (saveRelayMode) {
     "local" -> tasks.register("buildSaveRelayLocal") {
         description = "Builds libsave_relay.a with cargo from the saveRelayDir checkout"
@@ -381,24 +384,18 @@ val prepareSaveRelay: TaskProvider<*>? = when (saveRelayMode) {
     }
 
     "release" -> {
-        val archiveName = "save-relay-android-${saveRelayPin.getProperty("version")}.zip"
-        val archive = File(saveRelayBuildDir, archiveName)
         val download = tasks.register<Download>("downloadSaveRelay") {
             src(saveRelayPin.getProperty("url"))
-            dest(archive)
+            dest(saveRelayAar)
             onlyIfModified(true)
         }
-        // The archive's SHA-256 must be the pinned one before anything in it is used.
-        val verify = tasks.register<Verify>("verifySaveRelay") {
+        // The .aar's SHA-256 must be the pinned one before anything uses it: the dependency
+        // below is built by this task.
+        tasks.register<Verify>("verifySaveRelay") {
             dependsOn(download)
-            src(archive)
+            src(saveRelayAar)
             algorithm("SHA-256")
             checksum(saveRelaySha256)
-        }
-        tasks.register<Sync>("unpackSaveRelay") {
-            dependsOn(verify)
-            from(zipTree(archive))
-            into(saveRelayRoot!!)
         }
     }
 
@@ -408,7 +405,11 @@ val prepareSaveRelay: TaskProvider<*>? = when (saveRelayMode) {
 if (prepareSaveRelay != null) {
     val saveRelayLicences = tasks.register<Sync>("saveRelayLicences") {
         dependsOn(prepareSaveRelay)
-        from(File(saveRelayRoot, "LICENSE"), File(saveRelayRoot, "NOTICE"))
+        if (saveRelayMode == "local") {
+            from(File(saveRelayLocalDir, "LICENSE"), File(saveRelayLocalDir, "NOTICE"))
+        } else {
+            from(zipTree(saveRelayAar)) { include("LICENSE", "NOTICE") }
+        }
         into(File(saveRelayBuildDir, "assets/licenses/save-relay"))
     }
     tasks.named("preBuild") {

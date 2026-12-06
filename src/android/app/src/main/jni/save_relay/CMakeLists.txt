@@ -1,7 +1,7 @@
 # save-relay (MIT, docs/save-relay.md): its JNI glue and its static library, linked as
-# libsave_relay.so, which org.saverelay.SaveRelay loads. Gradle passes SAVE_RELAY_DIR (a save-relay
-# checkout or the unpacked release asset), SAVE_RELAY_LIB_DIR (<abi>/libsave_relay.a) and
-# SAVE_RELAY_ABIS; an ABI not listed builds without it.
+# libsave_relay.so, which org.saverelay.SaveRelay loads. Only for a local save-relay checkout
+# (the pinned .aar carries a built libsave_relay.so): Gradle passes SAVE_RELAY_DIR (the checkout),
+# SAVE_RELAY_LIB_DIR (<abi>/libsave_relay.a) and SAVE_RELAY_ABIS; an ABI not listed builds without it.
 
 if (NOT ANDROID_ABI IN_LIST SAVE_RELAY_ABIS)
     message(STATUS "save-relay: not linked for ${ANDROID_ABI}")

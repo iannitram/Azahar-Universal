@@ -66,7 +66,7 @@ Items marked "once #N lands" are not on `master` yet. Drop the mark when the PR 
 - `src/android/app/save-relay.properties` (the pin) and `docs/save-relay.md`. Fork-only files.
 - `src/android/app/src/main/jni/save_relay/CMakeLists.txt` (fork-only) and the `if (SAVE_RELAY_DIR) add_subdirectory(save_relay)` block at the end of `src/android/app/src/main/jni/CMakeLists.txt`.
 - `src/android/app/build.gradle.kts`: the save-relay block. That is the imports, the `saveRelay*` values at the top, the `-DSAVE_RELAY_*` CMake arguments, `testInstrumentationRunner` and `buildConfigField("String", "SAVE_RELAY_VERSION", ...)`, the save-relay `sourceSets` entries, the `dependencies` lines (the `.aar` and `androidTestImplementation`), and the download, verify and cargo tasks.
-- Licences: the `license_save_relay*` strings in `src/android/app/src/main/res/values/licenses.xml` and the save-relay `License(...)` entry in `src/android/app/src/main/java/org/citra/citra_emu/fragments/LicensesFragment.kt`.
+- Licences: the `license_save_relay*` strings in `src/android/app/src/main/res/values/licenses.xml` and the save-relay `License(...)` entry in `src/android/app/src/main/java/org/citra/citra_emu/fragments/LicensesFragment.kt`. That file's header also changed: its GPLv2-or-later lines became upstream's GPLv3-or-later lines, because upstream's license-header job requires them on any file a PR changes (upstream does the same when it edits such a file). Expect a conflict there whenever upstream edits the file; keep upstream's body and our entry, and the GPLv3 header.
 - `src/android/app/proguard-rules.pro`: `-keep class org.saverelay.** { *; }`.
 - `src/android/app/src/androidTest/saveRelay/` (the smoke test). Fork-only.
 

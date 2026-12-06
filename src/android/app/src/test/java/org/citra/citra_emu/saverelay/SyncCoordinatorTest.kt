@@ -297,9 +297,10 @@ class SyncCoordinatorTest {
         }.start()
         assertTrue(quitStarted.await(3, TimeUnit.SECONDS))
 
-        // Switch games with a short 50ms wait; prepareSwitch times out while pushA is still busy.
+        // Switch games with a short 50ms wait; awaitQuit times out while pushA is still busy.
         val savingToasts = AtomicInteger(0)
-        coordinator.prepareSwitch(timeoutMs = 50) { savingToasts.incrementAndGet() }
+        coordinator.cancelCurrent()
+        coordinator.awaitQuit(timeoutMs = 50) { savingToasts.incrementAndGet() }
         assertEquals(1, savingToasts.get())
 
         val sessionB = coordinator.open { SessionSetup(titleB, SyncEngine(relayB, fs, work)) }
@@ -355,7 +356,8 @@ class SyncCoordinatorTest {
         sessionA.gameEnded()
         assertTrue(quitStarted.await(3, TimeUnit.SECONDS))
 
-        coordinator.prepareSwitch(timeoutMs = 20)
+        coordinator.cancelCurrent()
+        coordinator.awaitQuit(timeoutMs = 20)
         // Switching to homebrew / unsynced game: openNone must keep sessionA tracked.
         coordinator.openNone()
 
@@ -483,13 +485,15 @@ class SyncCoordinatorTest {
         assertTrue(pullStarted.await(3, TimeUnit.SECONDS))
         coordinator.cancelCurrent()
         assertTrue(sessionA.cancelled)
-        releasePull.countDown()
+        // The pull is still held, so sessionA is still waited on but shows no toast.
         val savingToasts = AtomicInteger(0)
         coordinator.awaitQuit(timeoutMs = 50) { savingToasts.incrementAndGet() }
+        assertEquals(0, savingToasts.get())
+        releasePull.countDown()
 
         assertTrue(emuA.await(3, TimeUnit.SECONDS))
+        assertTrue(sessionA.done.await(3, TimeUnit.SECONDS))
         assertFalse(bootA.get())
-        assertEquals(0, savingToasts.get())
         assertEquals(null, serviceA.mark)
 
         // Part 2: a booting old game superseded by open(B) never boots even if pull finishes.
@@ -522,6 +526,7 @@ class SyncCoordinatorTest {
         releasePull2.countDown()
 
         assertTrue(emuA2.await(3, TimeUnit.SECONDS))
+        assertTrue(sessionA2.done.await(3, TimeUnit.SECONDS))
         assertFalse(bootA2.get())
     }
 
@@ -568,7 +573,8 @@ class SyncCoordinatorTest {
         }.start()
 
         // First switch A -> B while A is still shutting down; B begins waiting on A.
-        coordinator.prepareSwitch(timeoutMs = 20)
+        coordinator.cancelCurrent()
+        coordinator.awaitQuit(timeoutMs = 20)
         val sessionB = coordinator.open {
             SessionSetup(titleB, SyncEngine(FakeRelay(serviceB), fs, work))
         }
@@ -582,7 +588,8 @@ class SyncCoordinatorTest {
         Thread.sleep(40)
 
         // Second switch B -> C before B boots: C's pull must still wait for A's quit push.
-        coordinator.prepareSwitch(timeoutMs = 20)
+        coordinator.cancelCurrent()
+        coordinator.awaitQuit(timeoutMs = 20)
         val sessionC = coordinator.open { SessionSetup(titleC, SyncEngine(relayC, fs, work)) }
         val bootC = AtomicReference<Boolean>()
         val emuC = CountDownLatch(1)
@@ -642,7 +649,8 @@ class SyncCoordinatorTest {
         sessionA.gameEnded()
         assertTrue(quitStarted.get().await(3, TimeUnit.SECONDS))
 
-        coordinator.prepareSwitch(timeoutMs = 20)
+        coordinator.cancelCurrent()
+        coordinator.awaitQuit(timeoutMs = 20)
         val sessionB = coordinator.open {
             SessionSetup(titleB, SyncEngine(FakeRelay(serviceB), fs, work))
         }
@@ -654,7 +662,8 @@ class SyncCoordinatorTest {
         }.start()
         Thread.sleep(40)
 
-        coordinator.prepareSwitch(timeoutMs = 20)
+        coordinator.cancelCurrent()
+        coordinator.awaitQuit(timeoutMs = 20)
         coordinator.openNone()
 
         val waited1 = AtomicInteger(0)
@@ -678,7 +687,8 @@ class SyncCoordinatorTest {
         sessionA2.gameEnded()
         assertTrue(quitStarted.get().await(3, TimeUnit.SECONDS))
 
-        coordinator.prepareSwitch(timeoutMs = 20)
+        coordinator.cancelCurrent()
+        coordinator.awaitQuit(timeoutMs = 20)
         val sessionB2 = coordinator.open {
             SessionSetup(titleB, SyncEngine(FakeRelay(serviceB), fs, work))
         }

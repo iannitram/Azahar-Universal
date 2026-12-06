@@ -196,12 +196,6 @@ class SyncCoordinator(
         synchronized(lock) { pruneChainLocked() }
     }
 
-    /** Cancels any booting session and waits boundedly for its quit before switching games. */
-    fun prepareSwitch(timeoutMs: Long = quitWaitMs, onWaiting: () -> Unit = {}) {
-        cancelCurrent()
-        awaitQuit(timeoutMs, onWaiting)
-    }
-
     private fun activeHost(): SyncHost? = synchronized(lock) {
         host?.takeIf { !recreating && it.isAlive && !it.isChangingConfigurations }
     }

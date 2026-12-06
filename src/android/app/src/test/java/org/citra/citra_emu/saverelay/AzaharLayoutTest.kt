@@ -1,6 +1,9 @@
-// Copyright 2026 Azahar-Universal contributors
-// Portions copyright the Tandem contributors (https://github.com/YoruDev-Ryland/Tandem)
-// Licensed under GPLv3. Refer to the LICENSE.txt file included.
+// Copyright 2026 Citra Emulator Project / Azahar Emulator Project
+// Licensed under GPLv3 or any later version
+// Refer to the LICENSE.txt file included.
+//
+// Azahar-Universal fork file. Portions copyright the Tandem contributors
+// (https://github.com/YoruDev-Ryland/Tandem), used under Tandem's GPL-3.0 licence.
 //
 // Modelled on Tandem's
 // android/app/src/test/kotlin/dev/tandem/app/modules/azahar/AzaharModuleTest.kt
@@ -10,9 +13,13 @@
 package org.citra.citra_emu.saverelay
 
 import java.io.File
+import java.io.FileNotFoundException
+import java.io.InputStream
+import java.io.OutputStream
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -58,7 +65,7 @@ class AzaharLayoutTest {
     }
 
     @Test
-    fun listsSaveFilesAndMetadata() {
+    fun listsSaveFilesButNotMetadata() {
         put("$zeros/title/00040000/0017e100/data/00000001/main")
         put("$zeros/title/00040000/0017e100/data/00000001/sub/x.bin")
         put("$zeros/title/00040000/0017e100/data/00000001.metadata", ByteArray(16))
@@ -67,8 +74,9 @@ class AzaharLayoutTest {
         val s = AzaharLayout.saveFolders(fs).single()
         assertEquals("000400000017e100", s.titleId)
         assertEquals("3ds-000400000017e100", s.relayGame)
-        assertEquals("$zeros/title/00040000/0017e100/data", s.dataDir)
-        assertEquals(listOf("00000001.metadata", "00000001/main", "00000001/sub/x.bin"), s.files)
+        assertEquals("$zeros/title/00040000/0017e100/data/00000001", s.saveDir)
+        assertEquals(listOf("main", "sub/x.bin"), s.files)
+        assertTrue(s.hasMetadata)
     }
 
     @Test
@@ -89,20 +97,24 @@ class AzaharLayoutTest {
 
     @Test
     fun incomingPathsAreChecked() {
-        AzaharLayout.requireSafeRelative("00000001/main")
-        AzaharLayout.requireSafeRelative("00000001.metadata")
+        AzaharLayout.requireSafeRelative("savedata/main")
+        AzaharLayout.requireSafeRelative("savedata/sub/x.bin")
         listOf(
             "",
             "/abs",
-            "00000001",
-            "00000001/",
-            "00000001//a",
-            "00000001/../../x",
-            "00000001/./a",
-            "00000001/\u0000",
+            "savedata",
+            "savedata/",
+            "savedata//a",
+            "savedata/../../x",
+            "savedata/./a",
+            "savedata/\u0000",
+            "savedata/.save-relay-part",
+            "00000001/main",
+            "00000001.metadata",
+            "savedata/00000001.metadata/../x",
             "other/file",
             "..",
-            "00000001\\a"
+            "savedata\\a"
         ).forEach { bad ->
             assertThrows(LayoutException::class.java) { AzaharLayout.requireSafeRelative(bad) }
         }
@@ -115,4 +127,18 @@ class FileSaveFs(private val root: File) : SaveFs {
     override fun exists(path: String) = f(path).exists()
     override fun isDirectory(path: String) = f(path).isDirectory
     override fun list(path: String): List<String> = f(path).list()?.sorted() ?: emptyList()
+    override fun size(path: String) = f(path).length()
+    override fun lastModifiedMillis(path: String) = f(path).lastModified()
+    override fun openInput(path: String): InputStream = f(path).inputStream()
+    override fun openOutput(path: String): OutputStream =
+        f(path).also { it.parentFile!!.mkdirs() }.outputStream()
+
+    override fun rename(path: String, newName: String) {
+        val from = f(path)
+        if (!from.renameTo(File(from.parentFile, newName))) throw FileNotFoundException(path)
+    }
+
+    override fun deleteTree(path: String) {
+        f(path).deleteRecursively()
+    }
 }

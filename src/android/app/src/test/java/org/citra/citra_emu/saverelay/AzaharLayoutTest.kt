@@ -1,6 +1,9 @@
-// Copyright 2026 Azahar-Universal contributors
-// Portions copyright the Tandem contributors (https://github.com/YoruDev-Ryland/Tandem)
-// Licensed under GPLv3. Refer to the LICENSE.txt file included.
+// Copyright 2026 Citra Emulator Project / Azahar Emulator Project
+// Licensed under GPLv3 or any later version
+// Refer to the LICENSE.txt file included.
+//
+// Azahar-Universal fork file. Portions copyright the Tandem contributors
+// (https://github.com/YoruDev-Ryland/Tandem), used under Tandem's GPL-3.0 licence.
 //
 // Modelled on Tandem's
 // android/app/src/test/kotlin/dev/tandem/app/modules/azahar/AzaharModuleTest.kt

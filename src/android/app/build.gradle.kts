@@ -182,7 +182,7 @@ android {
         register("googlePlay") {
             dimension = "version"
             versionNameSuffix = "-googleplay"
-            applicationId = "io.github.iannitram.azahar_universal.googleplay"  // fork-owned (#15)
+            applicationId = "io.github.iannitram.azahar_universal.googleplay" // fork-owned (#15)
         }
     }
 

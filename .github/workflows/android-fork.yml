@@ -8,7 +8,7 @@ on:
     branches: [ master ]
   pull_request:
 
-# One run per PR: a new push cancels the older run of the same PR. Runs on master are not cancelled.
+# One run per PR: a new push cancels the older run of the same PR. Runs on master all finish.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}

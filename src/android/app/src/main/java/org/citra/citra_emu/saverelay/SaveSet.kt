@@ -385,15 +385,21 @@ object SaveMap {
         fs: SaveFs,
         titleId: String,
         incoming: List<IncomingFile>,
-        extdataIds: List<Long> = AzaharLayout.defaultExtdataIds(titleId)
+        extdataIds: List<Long> = AzaharLayout.defaultExtdataIds(titleId),
+        pendingOnlyExtdataIds: List<Long> = emptyList()
     ): PullResult {
         val id = AzaharLayout.normalizeTitleId(titleId)
         checkIncoming(incoming)
         val ids = extdataIds.map { AzaharLayout.requireExtdataId(it) }.distinct()
+        val pendingOnly = pendingOnlyExtdataIds
+            .map { AzaharLayout.requireExtdataId(it) }
+            .filter { it !in ids }
+            .distinct()
         val byId = incoming.filter { it.path.startsWith(EXTDATA_PREFIX) }
             .groupBy { AzaharLayout.extdataIdOf(it.path) }
         byId.keys.forEach { got ->
-            if (got !in ids) {
+            val allowedPendingOnly = got in pendingOnly && AzaharLayout.extdataDir(fs, got) == null
+            if (got !in ids && !allowedPendingOnly) {
                 val want = ids.joinToString { "%08x".format(it) }.ifEmpty { "none" }
                 throw SaveWriteException(
                     "the pulled extdata ${"%08x".format(got)} is not this title's ($want)"
@@ -410,6 +416,11 @@ object SaveMap {
         val newPending = mutableListOf<IncomingFile>()
         val pendingIds = mutableListOf<Long>()
         for ((e, files) in byId.entries.sortedBy { it.key }) {
+            if (e !in ids) {
+                newPending += files
+                pendingIds += e
+                continue
+            }
             val dir = AzaharLayout.extdataDir(fs, e)
             when {
                 dir == null -> {
@@ -520,7 +531,9 @@ object SaveMap {
         recover(fs, id, ids)
         val pending = pendingIds(fs, id)
         val ready = pending.filter { e ->
-            AzaharLayout.extdataDir(fs, e)?.let { AzaharLayout.hasExtdataMetadata(fs, it) } == true
+            e in ids && AzaharLayout.extdataDir(fs, e)?.let {
+                AzaharLayout.hasExtdataMetadata(fs, it)
+            } == true
         }
         if (ready.isEmpty()) return false
         val swaps = mutableListOf<Swap>()

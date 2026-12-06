@@ -14,17 +14,14 @@ import androidx.lifecycle.ViewModelProvider
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import java.io.File
 import java.lang.ref.WeakReference
-import java.util.concurrent.CompletableFuture
-import java.util.concurrent.CountDownLatch
+import java.util.WeakHashMap
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.TimeoutException
-import java.util.concurrent.atomic.AtomicBoolean
 import org.citra.citra_emu.BuildConfig
 import org.citra.citra_emu.CitraApplication
 import org.citra.citra_emu.R
 import org.citra.citra_emu.model.Game
+import org.citra.citra_emu.utils.EmulationLifecycleUtil
 import org.citra.citra_emu.utils.Log
 import org.citra.citra_emu.utils.PermissionsHandler
 import org.citra.citra_emu.viewmodel.EmulationViewModel
@@ -51,7 +48,8 @@ class SaveSyncPaths(filesDir: File) {
 
 /**
  * The sync hooks in the running app (#4): when a game starts, its save is pulled before it boots;
- * when it stops, its save is pushed, waited for at most [QUIT_WAIT_MS] when the activity ends.
+ * when it stops, its save is pushed, waited for at most [QUIT_WAIT_MS] when the activity ends or
+ * switches games.
  *
  * Everything goes through one worker thread, so only one sync runs at a time (save-relay's
  * `docs/android.md`: "One sync at a time"). The hooks do nothing when the build has no
@@ -62,8 +60,9 @@ class SaveSyncPaths(filesDir: File) {
  * - `EmulationFragment`: [open] when the fragment makes its emulation state, [Session.beforeBoot]
  *   on the emulation thread before `NativeLibrary.run`, [Session.gameEnded] when it returns,
  *   [Session.cancel] when the fragment stops the game;
- * - `EmulationActivity`: [attach]/[detach] for dialogs and the syncing line, and [awaitQuit] in
- *   `onDestroy` when the activity is finishing.
+ * - `EmulationActivity`: [attach]/[detach] for dialogs and the syncing line, [prepareSwitch] in
+ *   `onNewIntent` before switching games, and [cancelCurrent]/[awaitQuit] in `onDestroy` when
+ *   the activity is finishing.
  * The background checkpoint (`onPause`, [SyncEngine.checkpoint]) is #12.
  */
 object SaveSync {
@@ -75,11 +74,16 @@ object SaveSync {
         Thread(r, "SaveSync").apply { isDaemon = false }
     }
 
-    @Volatile
-    private var host: WeakReference<AppCompatActivity>? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
 
-    @Volatile
-    private var current: Session? = null
+    private val coordinator = SyncCoordinator(
+        worker = worker,
+        quitWaitMs = QUIT_WAIT_MS,
+        onFallbackNotice = { text -> toast(text) },
+        log = { log(it) }
+    )
+
+    private val hosts = WeakHashMap<AppCompatActivity, AndroidHost>()
 
     private var client: RelayClient? = null
 
@@ -110,11 +114,18 @@ object SaveSync {
     }
 
     fun attach(activity: AppCompatActivity) {
-        host = WeakReference(activity)
+        val host = synchronized(hosts) {
+            hosts.getOrPut(activity) { AndroidHost(activity) }
+        }
+        coordinator.attach(host)
     }
 
     fun detach(activity: AppCompatActivity) {
-        if (host?.get() === activity) host = null
+        val host = synchronized(hosts) { hosts[activity] } ?: return
+        coordinator.detach(host)
+        if (!activity.isChangingConfigurations || activity.isFinishing) {
+            synchronized(hosts) { hosts.remove(activity) }
+        }
     }
 
     /**
@@ -123,226 +134,152 @@ object SaveSync {
      */
     fun open(game: Game): Session? {
         val context = CitraApplication.appContext
-        if (!isSignedIn(context)) return null
+        if (!isSignedIn(context)) {
+            coordinator.openNone()
+            return null
+        }
         val titleId = try {
             AzaharLayout.titleId(game.titleId)
         } catch (e: LayoutException) {
+            coordinator.openNone()
             return null
         }
-        return Session(titleId, game.title, game.path).also { current = it }
+        val name = game.title
+        val gamePath = game.path
+        val inner = coordinator.open {
+            val r = relay(context) ?: return@open null
+            val storageInfo = ExheaderReader.storageInfo(gamePath)
+            val t = SyncTitle(
+                titleId,
+                name,
+                ExtdataIds.choose(titleId, storageInfo),
+                exheaderRead = storageInfo != null
+            )
+            val e = SyncEngine(
+                r,
+                DocumentsSaveFs(context.contentResolver, PermissionsHandler.citraDirectory),
+                paths(context).work
+            ) { log(it) }
+            SessionSetup(t, e)
+        }
+        return Session(inner)
     }
+
+    /** Cancels any active sync session before stopping or destroying the activity. */
+    fun cancelCurrent() = coordinator.cancelCurrent()
 
     /**
      * Called by the activity as it finishes: waits at most [timeoutMs] for the final push of the
      * game that just stopped, saying "Saving…" first. A push that outlasts the wait carries on in
      * the background; its push-waiting flag makes the next start push first if it never ends.
      */
-    fun awaitQuit(timeoutMs: Long = QUIT_WAIT_MS) {
-        val session = current ?: return
-        if (!session.started || session.done.count == 0L || session.launchSkipsPush) return
-        Toast.makeText(CitraApplication.appContext, Words.SAVING, Toast.LENGTH_SHORT).show()
-        if (!session.done.await(timeoutMs, TimeUnit.MILLISECONDS)) {
-            log("final push still running after ${timeoutMs}ms; it is flagged for the next start")
+    fun awaitQuit(timeoutMs: Long = QUIT_WAIT_MS) =
+        coordinator.awaitQuit(timeoutMs) { showSavingToast() }
+
+    /**
+     * Called by the activity before switching games (`onNewIntent`): cancels any booting sync
+     * session and waits at most [timeoutMs] for the stopping game's final push.
+     */
+    fun prepareSwitch(timeoutMs: Long = QUIT_WAIT_MS) =
+        coordinator.prepareSwitch(timeoutMs) { showSavingToast() }
+
+    private fun showSavingToast() {
+        val show = {
+            Toast.makeText(CitraApplication.appContext, Words.SAVING, Toast.LENGTH_SHORT).show()
         }
+        if (Looper.myLooper() == Looper.getMainLooper()) show() else mainHandler.post(show)
+    }
+
+    private fun toast(text: String) {
+        val context = CitraApplication.appContext
+        mainHandler.post { Toast.makeText(context, text, Toast.LENGTH_LONG).show() }
     }
 
     /** One game launch, from the pull before boot to the push after it stops. */
-    class Session internal constructor(
-        private val titleId: String,
-        private val name: String,
-        private val gamePath: String
-    ) {
-        @Volatile
-        var cancelled = false
-            private set
+    class Session internal constructor(private val inner: SyncCoordinator.Session) {
+        val cancelled: Boolean get() = inner.cancelled
 
-        @Volatile
-        internal var started = false
-            private set
+        fun cancel() = inner.cancel()
 
-        private val ended = AtomicBoolean(false)
-        internal val done = CountDownLatch(1)
+        fun beforeBoot(): Boolean = inner.beforeBoot()
 
-        private var engine: SyncEngine? = null
-        private var title: SyncTitle? = null
-
-        @Volatile
-        private var launch: LaunchResult? = null
-
-        /** The launch sync ended and said nothing is to be pushed at quit. */
-        internal val launchSkipsPush: Boolean get() = launch?.pushAtQuit == false
-
-        /** The fragment stopped the game (or never got to start it). */
-        fun cancel() {
-            cancelled = true
-        }
-
-        /**
-         * On the emulation thread, before the game boots: runs the pull on the sync worker and
-         * waits for it, showing its progress on the game's loading screen. False when the game
-         * must not start (the person cancelled, or the activity went away meanwhile).
-         */
-        fun beforeBoot(): Boolean {
-            started = true
-            val context = CitraApplication.appContext
-            val relay = relay(context) ?: return !cancelled
-            val prompter = Prompter(this)
-            val result = try {
-                worker.submit<LaunchResult> {
-                    val t = SyncTitle(
-                        titleId,
-                        name,
-                        ExtdataIds.choose(titleId, ExheaderReader.storageInfo(gamePath))
-                    )
-                    val e = SyncEngine(
-                        relay,
-                        DocumentsSaveFs(context.contentResolver, PermissionsHandler.citraDirectory),
-                        paths(context).work
-                    ) { log(it) }
-                    title = t
-                    engine = e
-                    e.launch(t, prompter)
-                }.get()
-            } catch (e: Exception) {
-                log("launch sync failed: ${e.javaClass.simpleName}")
-                LaunchResult(boot = true, pushAtQuit = title != null, outcome = "crash")
-            } finally {
-                prompter.progress("")
-            }
-            launch = result
-            log("launch: ${result.outcome}")
-            return result.boot && !cancelled
-        }
-
-        /**
-         * On the emulation thread once the game has stopped (or was never booted): flags the
-         * push as waiting and queues it. Only the first call does anything.
-         */
-        fun gameEnded() {
-            if (!ended.compareAndSet(false, true)) return
-            val e = engine
-            val t = title
-            if (launch?.pushAtQuit != true || e == null || t == null) {
-                done.countDown()
-                return
-            }
-            try {
-                e.markPushWaiting(t)
-            } catch (x: Exception) {
-                log("could not flag the push: ${x.javaClass.simpleName}")
-            }
-            worker.execute {
-                try {
-                    log("quit: ${e.quit(t).outcome}")
-                } catch (x: Exception) {
-                    log("quit push failed: ${x.javaClass.simpleName}")
-                } finally {
-                    done.countDown()
-                }
-            }
-        }
+        fun gameEnded() = inner.gameEnded()
     }
 
-    /** Shows the sync on the activity that hosts the game; answers CANCEL when there is none. */
-    private class Prompter(private val session: Session) : SyncPrompter {
-        private fun activity(): AppCompatActivity? =
-            host?.get()?.takeIf { !it.isFinishing && !it.isDestroyed }
+    private class AndroidHost(activity: AppCompatActivity) : SyncHost {
+        private val ref = WeakReference(activity)
 
-        override fun progress(text: String) {
-            val a = activity() ?: return
-            a.runOnUiThread {
-                try {
-                    val model = ViewModelProvider(a)[EmulationViewModel::class.java]
-                    // An empty line puts back the loading screen's own word.
-                    model.setShaderMessage(text.ifEmpty { a.getString(R.string.loading) })
-                } catch (e: Exception) {
-                    // Not the emulation activity: nothing to show the line on.
+        override val isAlive: Boolean
+            get() = ref.get()?.let { !it.isFinishing && !it.isDestroyed } == true
+
+        override val isChangingConfigurations: Boolean
+            get() = ref.get()?.let { it.isChangingConfigurations && !it.isFinishing } == true
+
+        override fun runOnUi(block: () -> Unit) {
+            val a = ref.get() ?: return
+            a.runOnUiThread(block)
+        }
+
+        override fun showProgress(text: String) {
+            val a = ref.get() ?: return
+            try {
+                val model = ViewModelProvider(a)[EmulationViewModel::class.java]
+                // An empty line puts back the loading screen's own word.
+                model.setShaderMessage(text.ifEmpty { a.getString(R.string.loading) })
+            } catch (_: Exception) {
+                // Not the emulation activity: nothing to show the line on.
+            }
+        }
+
+        override fun showNotice(text: String) {
+            val a = ref.get() ?: return
+            if (a.isFinishing || a.isDestroyed) return
+            MaterialAlertDialogBuilder(a)
+                .setMessage(text)
+                .setPositiveButton(android.R.string.ok, null)
+                .show()
+        }
+
+        override fun showPrompt(
+            message: String,
+            options: List<String>,
+            onSelect: (Int) -> Unit,
+            onDismiss: () -> Unit
+        ): PromptDialogHandle? {
+            val a = ref.get() ?: return null
+            if (a.isFinishing || a.isDestroyed || a.isChangingConfigurations) return null
+            val builder = MaterialAlertDialogBuilder(a)
+                .setMessage(message)
+                .setCancelable(false)
+                .setOnDismissListener { onDismiss() }
+            options.getOrNull(0)?.let { text ->
+                builder.setPositiveButton(text) { _, _ -> onSelect(0) }
+            }
+            options.getOrNull(1)?.let { text ->
+                builder.setNeutralButton(text) { _, _ -> onSelect(1) }
+            }
+            options.getOrNull(2)?.let { text ->
+                builder.setNegativeButton(text) { _, _ -> onSelect(2) }
+            }
+            val dialog = builder.show()
+            return object : PromptDialogHandle {
+                override fun dismissSilently() {
+                    a.runOnUiThread {
+                        if (!a.isDestroyed && dialog.isShowing) {
+                            try {
+                                dialog.dismiss()
+                            } catch (_: Exception) {
+                            }
+                        }
+                    }
                 }
             }
         }
 
-        override fun notice(text: String) {
-            val a = activity()
-            if (a == null) {
-                toast(text)
-                return
-            }
-            a.runOnUiThread {
-                if (a.isFinishing || a.isDestroyed) return@runOnUiThread
-                MaterialAlertDialogBuilder(a)
-                    .setMessage(text)
-                    .setPositiveButton(android.R.string.ok, null)
-                    .show()
-            }
-        }
-
-        override fun askHeld(gameName: String, device: String, since: String): HeldChoice = ask(
-            HeldChoice.CANCEL,
-            "$gameName is open on ${device.ifBlank { "another device" }}" +
-                (since.takeIf { it.isNotBlank() }?.let { " (since $it)" } ?: "") +
-                ". Quit it there first, then check again.",
-            listOf(
-                "Check again" to HeldChoice.CHECK_AGAIN,
-                "Play anyway" to HeldChoice.PLAY_ANYWAY,
-                "Cancel" to HeldChoice.CANCEL
-            )
-        )
-
-        override fun askConflict(
-            gameName: String,
-            server: RelaySide?,
-            local: RelaySide?
-        ): ConflictChoice = ask(
-            ConflictChoice.CANCEL,
-            "$gameName's save changed both here and on " +
-                "${server?.device?.ifBlank { null } ?: "another device"} since the last sync." +
-                (server?.time?.takeIf { it.isNotBlank() }?.let { "\nSynced save: $it" } ?: "") +
-                (local?.time?.takeIf { it.isNotBlank() }?.let { "\nThis device: $it" } ?: "") +
-                "\nThe one you don't keep is saved as a backup.",
-            listOf(
-                "Keep synced save" to ConflictChoice.KEEP_SERVER,
-                "Keep this device's" to ConflictChoice.KEEP_LOCAL,
-                "Cancel" to ConflictChoice.CANCEL
-            )
-        )
-
-        /** Shows a dialog with up to three answers and waits for one; [none] if it goes away. */
-        private fun <T> ask(none: T, message: String, answers: List<Pair<String, T>>): T {
-            val a = activity() ?: return none
-            val answer = CompletableFuture<T>()
-            a.runOnUiThread {
-                if (a.isFinishing || a.isDestroyed) {
-                    answer.complete(none)
-                    return@runOnUiThread
-                }
-                val builder = MaterialAlertDialogBuilder(a)
-                    .setMessage(message)
-                    .setCancelable(false)
-                    .setOnDismissListener { answer.complete(none) }
-                answers.getOrNull(0)?.let { (text, value) ->
-                    builder.setPositiveButton(text) { _, _ -> answer.complete(value) }
-                }
-                answers.getOrNull(1)?.let { (text, value) ->
-                    builder.setNeutralButton(text) { _, _ -> answer.complete(value) }
-                }
-                answers.getOrNull(2)?.let { (text, value) ->
-                    builder.setNegativeButton(text) { _, _ -> answer.complete(value) }
-                }
-                builder.show()
-            }
-            while (true) {
-                try {
-                    return answer.get(500, TimeUnit.MILLISECONDS)
-                } catch (e: TimeoutException) {
-                    if (session.cancelled || activity() == null) return none
-                }
-            }
-        }
-
-        private fun toast(text: String) {
-            val context = CitraApplication.appContext
-            Handler(Looper.getMainLooper()).post {
-                Toast.makeText(context, text, Toast.LENGTH_LONG).show()
+        override fun closeEmulation() {
+            val a = ref.get() ?: return
+            if (!a.isFinishing && !a.isDestroyed) {
+                EmulationLifecycleUtil.closeGame()
             }
         }
     }

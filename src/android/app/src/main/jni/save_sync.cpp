@@ -30,10 +30,9 @@ JNIEXPORT jlongArray JNICALL Java_org_citra_citra_1emu_saverelay_ExheaderReader_
     if (ncch.Load() != Loader::ResultStatus::Success) {
         return nullptr;
     }
-    // Success here also means the exheader was there and read (ErrorNotUsed: no exheader, or
-    // extended access with no id at all; neither names an id).
-    u64 first = 0;
-    if (ncch.ReadExtdataId(first) != Loader::ResultStatus::Success) {
+    // HasExHeader loads the container and reports whether an exheader is present, including when
+    // extended save data access is enabled with all six extdata ids zero.
+    if (!ncch.HasExHeader()) {
         return nullptr;
     }
     const auto& storage = ncch.exheader_header.arm11_system_local_caps.storage_info;

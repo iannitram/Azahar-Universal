@@ -233,6 +233,7 @@ class SyncEngineTest {
         assertArrayEquals(freshSave, read("$save/main"))
         assertFalse(File(user, "$ext/user/a.dat").exists())
         assertTrue(ui.notices.single().contains("unchanged"))
+        assertTrue(ui.notices.single().contains("next quit moves it to backups"))
         // Nothing half-staged is left behind for the game to trip over.
         assertFalse(
             File(user, "$data/${AzaharLayout.SAVE_ARCHIVE}${SaveMap.STAGING_SUFFIX}").exists()
@@ -393,6 +394,11 @@ class SyncEngineTest {
         // Shared extdata and ids over 32 bits never.
         assertEquals(emptyList<Long>(), ExtdataIds.choose(id, info(0, 0xF000000BL)))
         assertEquals(emptyList<Long>(), ExtdataIds.choose(id, info(0, 0x1_0000_1234L)))
+        // Extended access with all six ids zero yields no ids (never falls back to title id).
+        assertEquals(
+            emptyList<Long>(),
+            ExtdataIds.choose(id, info(1, 0x123, 0, 0, 0, 0, 0, 0))
+        )
     }
 
     @Test
@@ -427,5 +433,210 @@ class SyncEngineTest {
             read("${AzaharLayout.EXTDATA_ROOT}/00000ABC/user/b.dat")
         )
         assertTrue(SaveMap.pendingIds(fs, id).isEmpty())
+    }
+
+    @Test
+    fun unknownIncomingExtdataIsRefusedWhenExheaderWasRead() {
+        val foreignExt = "${AzaharLayout.EXTDATA_ROOT}/0000ABCD"
+        put("$foreignExt/metadata", ByteArray(16) { 2 })
+        put("$foreignExt/user/other.dat", "other title".toByteArray())
+        service.pushFrom(
+            "console",
+            mapOf(
+                "savedata/main" to consoleSave,
+                "extdata/0000abcd/hijack.dat" to "overwrite".toByteArray()
+            )
+        )
+        bootedOnce()
+        val ui = FakePrompter()
+
+        val launch = engine.launch(title, ui)
+
+        assertTrue(launch.boot)
+        assertArrayEquals(freshSave, read("$save/main"))
+        assertArrayEquals("other title".toByteArray(), read("$foreignExt/user/other.dat"))
+        assertTrue(SaveMap.pendingIds(fs, id).isEmpty())
+        assertTrue(ui.notices.single().contains("unchanged"))
+    }
+
+    @Test
+    fun unknownIncomingExtdataWithoutExheaderRefusesExistingFolder() {
+        val foreignExt = "${AzaharLayout.EXTDATA_ROOT}/0000ABCD"
+        put("$foreignExt/metadata", ByteArray(16) { 2 })
+        put("$foreignExt/user/other.dat", "other title".toByteArray())
+        val fallbackTitle = title.copy(exheaderRead = false)
+
+        // An existing extdata/<id>/ folder on disk is never overwritten even without exheader.
+        service.pushFrom(
+            "console",
+            mapOf(
+                "savedata/main" to consoleSave,
+                "extdata/0000abcd/hijack.dat" to "overwrite".toByteArray()
+            )
+        )
+        bootedOnce()
+        val refusedUi = FakePrompter()
+        engine.launch(fallbackTitle, refusedUi)
+
+        assertArrayEquals("other title".toByteArray(), read("$foreignExt/user/other.dat"))
+        assertArrayEquals(freshSave, read("$save/main"))
+        assertTrue(SaveMap.pendingIds(fs, id).isEmpty())
+        assertTrue(refusedUi.notices.single().contains("unchanged"))
+    }
+
+    @Test
+    fun unknownIncomingExtdataWithoutExheaderGoesToPendingOnly() {
+        val fallbackTitle = title.copy(exheaderRead = false)
+        val unknownId = 0x00009999L
+        val unknownBytes = "pending extra".toByteArray()
+        service.pushFrom(
+            "console",
+            mapOf(
+                "savedata/main" to consoleSave,
+                "extdata/00009999/extra.dat" to unknownBytes
+            )
+        )
+        bootedOnce()
+        val pendingUi = FakePrompter()
+
+        engine.launch(fallbackTitle, pendingUi)
+
+        assertArrayEquals(consoleSave, read("$save/main"))
+        assertEquals(listOf(unknownId), SaveMap.pendingIds(fs, id))
+        assertFalse(File(user, "${AzaharLayout.EXTDATA_ROOT}/00009999").exists())
+
+        // A later quit push keeps the pending extdata, and a readable exheader that omits it
+        // still never writes it into a folder created later.
+        engine.quit(fallbackTitle)
+        assertArrayEquals(unknownBytes, service.current!!.files["extdata/00009999/extra.dat"])
+        put("${AzaharLayout.EXTDATA_ROOT}/00009999/metadata", ByteArray(16) { 4 })
+        engine.launch(title, FakePrompter())
+        assertFalse(File(user, "${AzaharLayout.EXTDATA_ROOT}/00009999/user/extra.dat").exists())
+    }
+
+    @Test
+    fun heldPlayAnywayStartsLocallyAndQuitRespectsConflictGuard() {
+        consoleHasPushed()
+        bootedOnce()
+        engine.launch(title, FakePrompter())
+        engine.quit(title)
+
+        // Another device holds the mark and pushes a newer revision while holding.
+        service.mark = "console"
+        service.pushFrom("console", mapOf("savedata/main" to "console active".toByteArray()))
+        put("$save/main", "tablet offline play".toByteArray())
+        val ui = FakePrompter(held = mutableListOf(HeldChoice.PLAY_ANYWAY))
+
+        val launch = engine.launch(title, ui)
+
+        assertTrue(launch.boot)
+        assertTrue(launch.pushAtQuit)
+        assertEquals("held_play_anyway", launch.outcome)
+        assertArrayEquals("tablet offline play".toByteArray(), read("$save/main"))
+        assertEquals("console", service.mark)
+        assertTrue(ui.notices.single().contains("open on another device"))
+
+        // Checkpoint and quit must not overwrite another device's mark or clobber its save.
+        val cp = engine.checkpoint(title)
+        assertFalse(cp.done)
+        assertEquals("conflict", cp.outcome)
+        assertEquals("console", service.mark)
+
+        val quit = engine.quit(title)
+        assertFalse(quit.done)
+        assertEquals("conflict", quit.outcome)
+        assertTrue(engine.pushWaiting(title))
+        assertEquals("console", service.mark)
+        assertArrayEquals("console active".toByteArray(), service.current!!.files["savedata/main"])
+    }
+
+    @Test
+    fun aLaterConflictKeepServerAndCancel() {
+        consoleHasPushed()
+        bootedOnce()
+        engine.launch(title, FakePrompter())
+        put("$save/main", "tablet rev 2".toByteArray())
+        engine.quit(title)
+
+        // Both change before the next sync.
+        service.pushFrom("console", mapOf("savedata/main" to "console rev 3".toByteArray()))
+        put("$save/main", "tablet diverged".toByteArray())
+
+        // Cancel does not boot, push, or overwrite local saves.
+        val cancelLaunch = engine.launch(
+            title,
+            FakePrompter(conflict = mutableListOf(ConflictChoice.CANCEL))
+        )
+        assertFalse(cancelLaunch.boot)
+        assertFalse(cancelLaunch.pushAtQuit)
+        assertEquals("conflict_cancel", cancelLaunch.outcome)
+        assertArrayEquals("tablet diverged".toByteArray(), read("$save/main"))
+        assertNull(service.mark)
+
+        // Keep server pulls the server copy and backs up the local save.
+        val backupsBefore = service.backups.size
+        val keepUi = FakePrompter(conflict = mutableListOf(ConflictChoice.KEEP_SERVER))
+        val keepLaunch = engine.launch(title, keepUi)
+        assertTrue(keepLaunch.boot)
+        assertTrue(keepLaunch.pushAtQuit)
+        assertEquals("pulled", keepLaunch.outcome)
+        assertArrayEquals("console rev 3".toByteArray(), read("$save/main"))
+        assertArrayEquals(
+            "tablet diverged".toByteArray(),
+            service.backups[backupsBefore].files["savedata/main"]
+        )
+        assertEquals("tablet", service.mark)
+    }
+
+    @Test
+    fun unformattedExtdataSkipsSyncWithNoticeAndStartsLocally() {
+        consoleHasPushed()
+        put("$data/${AzaharLayout.METADATA_FILE}", ByteArray(16))
+        put("$save/main", freshSave)
+        // Extdata folder exists without Azahar's metadata file.
+        put("$ext/user/partial.dat", byteArrayOf(1))
+        val ui = FakePrompter()
+
+        val launch = engine.launch(title, ui)
+
+        assertTrue(launch.boot)
+        assertTrue(launch.pushAtQuit)
+        assertEquals("extdata_unformatted", launch.outcome)
+        assertTrue(relay.calls.isEmpty())
+        assertArrayEquals(freshSave, read("$save/main"))
+        assertTrue(ui.notices.single().contains("extra data isn't set up"))
+    }
+
+    @Test
+    fun needsSignInShowsNoticeAndStartsLocally() {
+        bootedOnce()
+        relay.failWith = "auth_failed"
+        val ui = FakePrompter()
+
+        val launch = engine.launch(title, ui)
+
+        assertTrue(launch.boot)
+        assertTrue(launch.pushAtQuit)
+        assertEquals("error_auth_failed", launch.outcome)
+        assertArrayEquals(freshSave, read("$save/main"))
+        assertTrue(ui.notices.single().contains("sign in again"))
+    }
+
+    @Test
+    fun unreachableStatusReportsNullServer() {
+        consoleHasPushed()
+        service.reachable = false
+
+        val raw = relay.status(title.manifestJson, engine.savesDir(title).path)
+        val parsed = RelayAnswer.parse(raw)
+        assertTrue(parsed.ok)
+        assertNull(parsed.server)
+
+        // Game never started here while offline does not falsely report a server save.
+        val ui = FakePrompter()
+        val launch = engine.launch(title, ui)
+        assertTrue(launch.boot)
+        assertEquals("not_started_yet", launch.outcome)
+        assertTrue(ui.notices.isEmpty())
     }
 }

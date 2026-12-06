@@ -186,6 +186,8 @@ class EmulationActivity : AppCompatActivity() {
 
         NativeLibrary.stopEmulation()
         NativeLibrary.playTimeManagerStop()
+        // Azahar-Universal: cancel any booting sync and wait for the old game's push (#4)
+        SaveSync.prepareSwitch()
 
         isEmulationReady = false
         isRotationBlocked = true
@@ -309,8 +311,9 @@ class EmulationActivity : AppCompatActivity() {
         if (isFinishing) {
             CitraSettings.activeSettings.changeToGlobalContext()
             processGame = null
+            // Azahar-Universal: cancel any booting sync before waiting for the final push (#4)
+            SaveSync.cancelCurrent()
             NativeLibrary.stopEmulation()
-            // Azahar-Universal: the game's final push, waited for a few seconds at most (#4)
             SaveSync.awaitQuit()
         }
         SaveSync.detach(this)

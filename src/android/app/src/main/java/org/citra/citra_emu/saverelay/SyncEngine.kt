@@ -8,7 +8,12 @@ package org.citra.citra_emu.saverelay
 import java.io.File
 
 /** One title the sync hooks work on: its id, the name shown to the person and its extdata ids. */
-data class SyncTitle(val titleId: String, val name: String, val extdataIds: List<Long>) {
+data class SyncTitle(
+    val titleId: String,
+    val name: String,
+    val extdataIds: List<Long>,
+    val exheaderRead: Boolean = true
+) {
     val manifestJson: String get() = SaveMap.relayManifestJson(titleId, name)
 }
 
@@ -257,7 +262,8 @@ class SyncEngine(
     private fun tidy(title: SyncTitle) {
         val ids = idsOnDevice(title)
         SaveMap.recover(fs, title.titleId, ids)
-        SaveMap.retryPendingExtdata(fs, title.titleId, ids)
+        val retryIds = if (title.exheaderRead) title.extdataIds else ids
+        SaveMap.retryPendingExtdata(fs, title.titleId, retryIds)
     }
 
     private fun idsOnDevice(title: SyncTitle) =
@@ -299,14 +305,25 @@ class SyncEngine(
         try {
             val incoming = stagedFiles(savesDir(title))
             incoming.forEach { AzaharLayout.requireSafeRelative(it.path) }
-            // Extdata of an id this device's exheader does not name is kept too (pending when the
-            // game never makes its folder), so a later push does not drop it.
-            val ids = (
-                idsOnDevice(title) +
-                    incoming.filter { it.path.startsWith(SaveMap.EXTDATA_PREFIX) }
-                        .map { AzaharLayout.extdataIdOf(it.path) }
-                ).distinct()
-            val result = SaveMap.writeSave(fs, title.titleId, incoming, ids)
+            val expectedIds = idsOnDevice(title)
+            // When the exheader could not be read (e.g. fd:// launches), incoming extdata for
+            // an unknown id without an existing folder may wait in pending; existing user/ folders
+            // and readable exheaders never accept unexpected extdata ids.
+            val pendingOnlyIds = if (title.exheaderRead) {
+                emptyList()
+            } else {
+                incoming.filter { it.path.startsWith(SaveMap.EXTDATA_PREFIX) }
+                    .map { AzaharLayout.extdataIdOf(it.path) }
+                    .filter { it !in expectedIds && AzaharLayout.extdataDir(fs, it) == null }
+                    .distinct()
+            }
+            val result = SaveMap.writeSave(
+                fs,
+                title.titleId,
+                incoming,
+                expectedIds,
+                pendingOnlyIds
+            )
             if (firstSync) ui.notice(Words.firstSync(title.name, answer.server?.device))
             result.note(title.name)?.let { ui.notice(it) }
         } catch (e: SaveNotFormattedException) {
@@ -395,7 +412,7 @@ object Words {
 
     fun notWritten(game: String) =
         "Couldn't write the synced save of $game; the save on this device is unchanged. " +
-            "The synced save stays in the backups."
+            "The synced save stays on the service until your next quit moves it to backups."
 
     fun couldNotRead(game: String) =
         "Couldn't read $game's save folder, so it was not synced. It starts on the save on this device."

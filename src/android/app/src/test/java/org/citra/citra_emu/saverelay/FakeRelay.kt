@@ -71,7 +71,11 @@ class FakeRelay(val service: FakeService, val device: String = "tablet") : Relay
     override fun status(manifestJson: String, savesDir: String): String {
         calls += "status"
         failWith?.let { return error("status", it) }
-        val server = service.current?.let { side(it.device, it.time, it.number) } ?: "null"
+        val server = if (service.reachable) {
+            service.current?.let { side(it.device, it.time, it.number) } ?: "null"
+        } else {
+            "null"
+        }
         return """{"ok":true,"command":"status","data":""" +
             """{"reachable":${service.reachable},"server":$server}}"""
     }
@@ -180,8 +184,10 @@ class FakeRelay(val service: FakeService, val device: String = "tablet") : Relay
                 this.last = service.current!!.number to hashes(local)
             }
         }
-        if (launch || keepMark) {
+        if (launch) {
             service.mark = device
+        } else if (keepMark) {
+            if (service.mark == null) service.mark = device
         } else if (service.mark == device) {
             service.mark = null
         }

@@ -63,7 +63,9 @@ android {
     defaultConfig {
         // The application ID refers to Lime3DS to allow for
         // the Play Store listing, which was originally set up for Lime3DS, to still be used.
-        applicationId = "org.azahar_emu.azahar"
+        // Azahar-Universal (#15): our own id, so the fork installs beside the official Azahar app. Fork-owned: an
+        // upstream merge keeps these id lines (#7).
+        applicationId = "io.github.iannitram.azahar_universal"
         minSdk = 29
         targetSdk = 37
         versionCode = autoVersion
@@ -180,7 +182,7 @@ android {
         register("googlePlay") {
             dimension = "version"
             versionNameSuffix = "-googleplay"
-            applicationId = "io.github.lime3ds.android"
+            applicationId = "io.github.iannitram.azahar_universal.googleplay"  // fork-owned (#15)
         }
     }
 

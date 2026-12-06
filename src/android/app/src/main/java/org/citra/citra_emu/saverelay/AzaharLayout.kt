@@ -81,8 +81,23 @@ object AzaharLayout {
     const val SAVE_ARCHIVE = "00000001"
     const val METADATA_FILE = "$SAVE_ARCHIVE.metadata"
 
+    /**
+     * SD extdata, as `src/core/file_sys/archive_extsavedata.cpp` writes it: one folder per
+     * extdata id, named `{:08X}` (upper case), under the high half `00000000`. Inside it, `user/`
+     * holds the files the game reads (the archive the console app opens), `metadata` the same
+     * 16-byte format info as a save's and `icon` the game's icon; `boss/` holds SpotPass
+     * downloads, a separate archive.
+     */
+    const val EXTDATA_ROOT = "sdmc/Nintendo 3DS/$ZERO_ID/$ZERO_ID/extdata/00000000"
+    const val EXTDATA_USER = "user"
+    const val EXTDATA_METADATA = "metadata"
+
+    /** Extdata ids from here up are shared or system extdata (`0xF000000B` and the like). */
+    const val SHARED_EXTDATA_FIRST = 0xF0000000L
+
     private val hex8 = Regex("^[0-9A-Fa-f]{8}$")
     private val hex16 = Regex("^[0-9A-Fa-f]{16}$")
+    private val hex8lower = Regex("^[0-9a-f]{8}$")
 
     /**
      * The title id as save-relay and the console app write it: 16 lowercase hex digits.
@@ -142,6 +157,56 @@ object AzaharLayout {
         return fs.exists(path) && !fs.isDirectory(path)
     }
 
+    /**
+     * The extdata id a title's id gives: the low half without its variation byte (`low >> 8`,
+     * the unique id). Azahar's own "Open extra data" menu uses this, and so do console save
+     * managers. The game's exheader may name another id; only the game files say so. Null when
+     * that id cannot be a title's own extdata.
+     */
+    fun defaultExtdataId(titleId: String): Long? {
+        val low = normalizeTitleId(titleId).substring(8).toLong(16)
+        return (low ushr 8).takeIf { isOwnExtdataId(it) }
+    }
+
+    private fun isOwnExtdataId(id: Long) = id in 1 until SHARED_EXTDATA_FIRST
+
+    /** Refuses an id that is not a title's own SD extdata: 0, over 32 bits, or shared. */
+    fun requireExtdataId(id: Long): Long {
+        if (!isOwnExtdataId(id)) {
+            throw LayoutException("not a title's own extdata id: 0x${"%x".format(id)}")
+        }
+        return id
+    }
+
+    /** The id as the save set writes it: 8 lowercase hex digits. */
+    fun extdataKey(id: Long): String = "%08x".format(requireExtdataId(id))
+
+    /**
+     * The title's extdata folder as it is on disk, or null when there is none. Azahar names it
+     * in upper case; the name is matched without regard to case.
+     */
+    fun extdataDir(fs: SaveFs, id: Long): String? {
+        val name = "%08X".format(requireExtdataId(id))
+        val found = fs.list(EXTDATA_ROOT).firstOrNull { it.equals(name, ignoreCase = true) }
+            ?: return null
+        val dir = "$EXTDATA_ROOT/$found"
+        return dir.takeIf { fs.isDirectory(it) }
+    }
+
+    /** True when the extdata folder [dir] has Azahar's `metadata` file. */
+    fun hasExtdataMetadata(fs: SaveFs, dir: String): Boolean {
+        val path = "$dir/$EXTDATA_METADATA"
+        return fs.exists(path) && !fs.isDirectory(path)
+    }
+
+    /** Every file under [dir], relative to it, sorted; empty when [dir] is not a folder. */
+    fun filesUnder(fs: SaveFs, dir: String): List<String> {
+        if (!fs.isDirectory(dir)) return emptyList()
+        val files = ArrayList<String>()
+        walk(fs, dir, null, files)
+        return files.sortedWith(SaveMap.pathOrder)
+    }
+
     private fun walk(fs: SaveFs, base: String, rel: String?, out: MutableList<String>) {
         for (name in fs.list(if (rel == null) base else "$base/$rel")) {
             requireSafeSegment(name)
@@ -151,22 +216,34 @@ object AzaharLayout {
     }
 
     /**
-     * A save-set path received from the service (`savedata/<file>`, [SaveMap.SAVEDATA_PREFIX]),
-     * checked before it is joined onto [saveDir]. The metadata file is never accepted: it is
-     * Azahar's own, not save content.
+     * A save-set path received from the service, checked before it is joined onto a folder:
+     * `savedata/<file>` ([SaveMap.SAVEDATA_PREFIX]) or `extdata/<id, 8 lowercase hex>/<file>`
+     * ([SaveMap.EXTDATA_PREFIX]) for a title's own extdata, never shared extdata. Azahar's
+     * metadata and icon files are never accepted: they are not save content.
      */
     fun requireSafeRelative(path: String) {
         if (path.startsWith("/")) throw LayoutException("absolute path not allowed: '$path'")
-        path.split('/').forEach { requireSafeSegment(it) }
-        if (!path.startsWith(SaveMap.SAVEDATA_PREFIX)) {
-            throw LayoutException("not part of a save: '$path'")
-        }
-        if (path.split('/').any { it.startsWith(SaveMap.RESERVED_PREFIX) }) {
+        val parts = path.split('/')
+        parts.forEach { requireSafeSegment(it) }
+        if (parts.any { it.startsWith(SaveMap.RESERVED_PREFIX) }) {
             throw LayoutException("reserved name in a save path: '$path'")
+        }
+        when {
+            path.startsWith(SaveMap.SAVEDATA_PREFIX) -> Unit
+
+            path.startsWith(SaveMap.EXTDATA_PREFIX) -> {
+                if (parts.size < 3 || !hex8lower.matches(parts[1])) {
+                    throw LayoutException("not an extdata path: '$path'")
+                }
+                requireExtdataId(parts[1].toLong(16))
+            }
+
+            else -> throw LayoutException("not part of a save: '$path'")
         }
     }
 
-    internal fun requireSafeName(s: String) = requireSafeSegment(s)
+    /** The extdata id of an `extdata/<id>/...` path checked by [requireSafeRelative]. */
+    fun extdataIdOf(path: String): Long = path.split('/')[1].toLong(16)
 
     private fun requireSafeSegment(s: String) {
         val badChar = s.any { it == '/' || it == '\\' || it == '\u0000' }

@@ -4,6 +4,8 @@
 
 import android.databinding.tool.ext.capitalizeUS
 import de.undercouch.gradle.tasks.download.Download
+import de.undercouch.gradle.tasks.download.Verify
+import java.util.Properties
 
 plugins {
     id("com.android.application")
@@ -24,6 +26,70 @@ val autoVersion = (((System.currentTimeMillis() / 1000) - 1451606400) / 10).toIn
 val abiFilter = listOf("arm64-v8a", "x86_64")
 
 val downloadedJniLibsPath = "${layout.buildDirectory.get().asFile.path}/downloadedJniLibs"
+
+// save-relay (MIT): the save sync library, built as libsave_relay.so for the ABIs below and called
+// through its Kotlin wrapper (org.saverelay). Where it comes from: app/save-relay.properties and
+// docs/save-relay.md.
+val saveRelayPin = Properties().apply {
+    file("save-relay.properties").inputStream().use { load(it) }
+}
+val localProperties = Properties().apply {
+    val localFile = rootProject.file("local.properties")
+    if (localFile.isFile) localFile.inputStream().use { load(it) }
+}
+
+fun saveRelayProperty(name: String): String? =
+    (findProperty(name) as String?)?.takeIf { it.isNotBlank() }
+        ?: localProperties.getProperty(name)?.takeIf { it.isNotBlank() }
+
+// The ABIs save-relay is linked for and their Rust targets. The app's other ABIs build without it.
+val saveRelayRustTargets = mapOf("arm64-v8a" to "aarch64-linux-android")
+val saveRelayBuildDir = layout.buildDirectory.dir("save-relay").get().asFile
+val saveRelayLocalDir = saveRelayProperty("saveRelayDir")?.let { rootProject.file(it) }
+val saveRelaySha256 = saveRelayPin.getProperty("sha256").orEmpty().trim().lowercase()
+val saveRelayMode = when {
+    saveRelayProperty("saveRelay") == "off" -> "off"
+    saveRelayLocalDir != null -> "local"
+    saveRelaySha256.isNotEmpty() -> "release"
+    else -> "off"
+}
+
+// A save-relay tree: `include/`, `bindings/android/`, `LICENSE` and `NOTICE` at the same paths as in
+// the repository, whether it is a checkout or the unpacked release asset.
+val saveRelayRoot: File? = when (saveRelayMode) {
+    "local" -> saveRelayLocalDir
+    "release" -> File(saveRelayBuildDir, "release-${saveRelayPin.getProperty("version")}")
+    else -> null
+}
+
+// `<abi>/libsave_relay.a` for each ABI above.
+val saveRelayLibDir: File? = when (saveRelayMode) {
+    "local" -> File(saveRelayBuildDir, "lib")
+    "release" -> File(saveRelayRoot, "lib")
+    else -> null
+}
+
+val saveRelayVersion: String = when (saveRelayMode) {
+    "local" -> {
+        val cargoToml = File(saveRelayLocalDir, "Cargo.toml")
+        if (!cargoToml.isFile) {
+            throw GradleException("saveRelayDir has no Cargo.toml: $saveRelayLocalDir")
+        }
+        Regex("""(?m)^version\s*=\s*"([^"]+)"""").find(cargoToml.readText())?.groupValues?.get(1)
+            ?: throw GradleException("no version in $cargoToml")
+    }
+
+    "release" -> saveRelayPin.getProperty("version")
+
+    else -> ""
+}
+logger.lifecycle(
+    if (saveRelayMode == "off") {
+        "save-relay: not linked (see docs/save-relay.md)"
+    } else {
+        "save-relay: $saveRelayVersion ($saveRelayMode)"
+    }
+)
 
 android {
     namespace = "org.citra.citra_emu"
@@ -84,8 +150,19 @@ android {
                     // sizes
                     "-DENABLE_GDBSTUB=OFF" // Disable GDB stub
                 )
+                if (saveRelayRoot != null) {
+                    arguments(
+                        "-DSAVE_RELAY_DIR=${saveRelayRoot.absolutePath}",
+                        "-DSAVE_RELAY_LIB_DIR=${saveRelayLibDir!!.absolutePath}",
+                        "-DSAVE_RELAY_ABIS=${saveRelayRustTargets.keys.joinToString(";")}"
+                    )
+                }
             }
         }
+
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // The linked save-relay's version, empty when the build has none.
+        buildConfigField("String", "SAVE_RELAY_VERSION", "\"$saveRelayVersion\"")
 
         buildConfigField("String", "GIT_VERSION", "\"${getGitVersion()}\"")
         // ^ Has no suffix, unlike VERSION_NAME
@@ -195,6 +272,17 @@ android {
         named("main") {
             // Set up path for downloaded native libraries
             jniLibs.srcDir(downloadedJniLibsPath)
+            if (saveRelayRoot != null) {
+                // The Kotlin wrapper, used from the save-relay tree as it is (not copied here).
+                java.srcDir(File(saveRelayRoot, "bindings/android/src/main/kotlin"))
+                // Its LICENSE and NOTICE, as assets/licenses/save-relay/.
+                assets.srcDir(File(saveRelayBuildDir, "assets"))
+            }
+        }
+        if (saveRelayRoot != null) {
+            named("androidTest") {
+                java.srcDir("src/androidTest/saveRelay")
+            }
         }
     }
 }
@@ -218,6 +306,9 @@ dependencies {
     implementation("io.coil-kt:coil:2.7.0")
     implementation("org.ini4j:ini4j:0.5.4")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.2")
+
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
 }
 
 // Download Vulkan Validation Layers from the KhronosGroup GitHub.
@@ -246,8 +337,92 @@ tasks.named("preBuild") {
     dependsOn(unzipVulkanValidationLayers)
 }
 
+// save-relay: its static library for each ABI, then its LICENSE and NOTICE as assets.
+val prepareSaveRelay: TaskProvider<*>? = when (saveRelayMode) {
+    "local" -> tasks.register("buildSaveRelayLocal") {
+        description = "Builds libsave_relay.a with cargo from the saveRelayDir checkout"
+        doLast {
+            val host = System.getProperty("os.name").lowercase().let {
+                when {
+                    it.contains("mac") -> "darwin-x86_64"
+                    it.contains("windows") -> "windows-x86_64"
+                    else -> "linux-x86_64"
+                }
+            }
+            val ndkBin = android.ndkDirectory.resolve("toolchains/llvm/prebuilt/$host/bin")
+            val minSdk = android.defaultConfig.minSdk!!
+            val cargoTargetDir = File(saveRelayBuildDir, "cargo")
+            saveRelayRustTargets.forEach { (abi, target) ->
+                val clang = ndkBin.resolve("$target$minSdk-clang").path
+                val builder = ProcessBuilder(
+                    "cargo", "build", "--locked", "--release", "--lib", "--target", target,
+                    "--no-default-features", "--features", "ffi"
+                ).directory(saveRelayLocalDir).redirectErrorStream(true)
+                builder.environment().apply {
+                    put("CARGO_TARGET_DIR", cargoTargetDir.path)
+                    put("CARGO_TARGET_${target.uppercase().replace('-', '_')}_LINKER", clang)
+                    put("CC_${target.replace('-', '_')}", clang)
+                    put("AR_${target.replace('-', '_')}", ndkBin.resolve("llvm-ar").path)
+                }
+                val process = builder.start()
+                val output = process.inputStream.bufferedReader().readText()
+                if (process.waitFor() != 0) {
+                    logger.error(output)
+                    throw GradleException("cargo could not build save-relay for $target")
+                }
+                logger.info(output)
+                val dest = File(saveRelayLibDir, "$abi/libsave_relay.a")
+                dest.parentFile.mkdirs()
+                cargoTargetDir
+                    .resolve("$target/release/libsave_relay.a")
+                    .copyTo(dest, overwrite = true)
+            }
+        }
+    }
+
+    "release" -> {
+        val archiveName = "save-relay-android-${saveRelayPin.getProperty("version")}.zip"
+        val archive = File(saveRelayBuildDir, archiveName)
+        val download = tasks.register<Download>("downloadSaveRelay") {
+            src(saveRelayPin.getProperty("url"))
+            dest(archive)
+            onlyIfModified(true)
+        }
+        // The archive's SHA-256 must be the pinned one before anything in it is used.
+        val verify = tasks.register<Verify>("verifySaveRelay") {
+            dependsOn(download)
+            src(archive)
+            algorithm("SHA-256")
+            checksum(saveRelaySha256)
+        }
+        tasks.register<Sync>("unpackSaveRelay") {
+            dependsOn(verify)
+            from(zipTree(archive))
+            into(saveRelayRoot!!)
+        }
+    }
+
+    else -> null
+}
+
+if (prepareSaveRelay != null) {
+    val saveRelayLicences = tasks.register<Sync>("saveRelayLicences") {
+        dependsOn(prepareSaveRelay)
+        from(File(saveRelayRoot, "LICENSE"), File(saveRelayRoot, "NOTICE"))
+        into(File(saveRelayBuildDir, "assets/licenses/save-relay"))
+    }
+    tasks.named("preBuild") {
+        dependsOn(prepareSaveRelay, saveRelayLicences)
+    }
+}
+
 ktlint {
     version = "1.8.0"
+}
+
+// save-relay's Kotlin wrapper is its own code with its own style.
+tasks.withType<org.jlleitschuh.gradle.ktlint.tasks.BaseKtLintCheckTask>().configureEach {
+    exclude("**/org/saverelay/**")
 }
 
 fun getGitVersion(): String {

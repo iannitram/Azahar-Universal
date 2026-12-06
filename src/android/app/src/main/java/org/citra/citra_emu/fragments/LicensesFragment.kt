@@ -144,6 +144,13 @@ class LicensesFragment : Fragment() {
                 R.string.license_openal_text
             ),
             License(
+                R.string.license_save_relay,
+                R.string.license_save_relay_description,
+                R.string.license_save_relay_link,
+                R.string.license_save_relay_copyright,
+                R.string.license_save_relay_text
+            ),
+            License(
                 R.string.license_sdl,
                 R.string.license_sdl_description,
                 R.string.license_sdl_link,

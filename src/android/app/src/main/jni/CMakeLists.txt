@@ -55,3 +55,8 @@ if (ENABLE_VULKAN)
 endif()
 
 set(CPACK_PACKAGE_EXECUTABLES ${CPACK_PACKAGE_EXECUTABLES} citra-android)
+
+# save-relay, only when Gradle links it (docs/save-relay.md)
+if (SAVE_RELAY_DIR)
+    add_subdirectory(save_relay)
+endif()

@@ -248,10 +248,14 @@ object AzaharLayout {
     /** The extdata id of an `extdata/<id>/...` path checked by [requireSafeRelative]. */
     fun extdataIdOf(path: String): Long = path.split('/')[1].toLong(16)
 
+    // save-relay's 3DS contract (docs/3ds-layouts.md): names are printable ASCII, 0x20-0x7E, so the
+    // console can write every set the service holds. save-relay refuses others at push; this refuses
+    // them here first.
     private fun requireSafeSegment(s: String) {
-        val badChar = s.any { it == '/' || it == '\\' || it == '\u0000' }
+        val badChar = s.any { it == '/' || it == '\\' || it.code !in 0x20..0x7E }
         if (s.isEmpty() || s == "." || s == ".." || badChar) {
-            throw LayoutException("unsafe path segment: '${s.replace('\u0000', '?')}'")
+            val shown = s.map { if (it.code in 0x20..0x7E) it else '?' }.joinToString("")
+            throw LayoutException("unsafe path segment: '$shown'")
         }
     }
 }

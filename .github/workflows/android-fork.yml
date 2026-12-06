@@ -1,0 +1,96 @@
+# Android build of the fork (Azahar-Universal): the vanilla debug APK and its unit tests, on every
+# PR and on master. It lives in its own file, so upstream's workflows stay as they are and upstream
+# merges do not conflict here.
+name: fork-android
+
+on:
+  push:
+    branches: [ master ]
+  pull_request:
+
+# One run per PR: a new push cancels the older run of the same PR. Runs on master are not cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    if: ${{ github.repository == 'iannitram/Azahar-Universal' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_COMPILERCHECK: content
+      CCACHE_SLOPPINESS: time_macros
+      CCACHE_MAXSIZE: 3G
+      ANDROID_NDK_VERSION: 27.3.13750724
+      ANDROID_PLATFORM: android-37.0
+      ANDROID_CMAKE_VERSION: 3.31.6
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
+      - name: Set up cache
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+            ${{ env.CCACHE_DIR }}
+          key: fork-android-${{ github.sha }}
+          restore-keys: |
+            fork-android-
+      - name: Install tools
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y ccache
+      - name: Install Android SDK packages
+        run: |
+          yes | "${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" \
+            "ndk;${ANDROID_NDK_VERSION}" "platforms;${ANDROID_PLATFORM}" "cmake;${ANDROID_CMAKE_VERSION}"
+      - name: Build debug APK and run unit tests
+        working-directory: src/android
+        run: |
+          export JAVA_HOME="${JAVA_HOME_17_X64}"
+          export NDK_CCACHE="$(which ccache)"
+          ./gradlew --console=plain assembleVanillaDebug testVanillaDebugUnitTest
+          ccache -s
+          df -h /
+      # save-relay hook: with the pin in src/android/app/save-relay.properties empty (the default),
+      # the app builds without save-relay. Once a save-relay release with the .aar is pinned
+      # (version, url, sha256), Gradle fetches and verifies it by itself, and this step fails the
+      # job if the APK does not carry it.
+      - name: Check save-relay
+        run: |
+          pin=src/android/app/save-relay.properties
+          apk=src/android/app/build/outputs/apk/vanilla/debug/app-vanilla-debug.apk
+          sha=$( { sed -nE 's/^[[:space:]]*sha256[[:space:]]*[=:]//p' "$pin" 2>/dev/null || true; } | tr -d '[:space:]')
+          if [ -z "$sha" ]; then
+            echo "save-relay: not linked (no sha256 pinned in $pin)"
+          else
+            unzip -l "$apk" | grep -F 'lib/arm64-v8a/libsave_relay.so'
+            echo "save-relay: linked from the pinned .aar"
+          fi
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-vanilla-debug
+          path: src/android/app/build/outputs/apk/vanilla/debug/*.apk
+          if-no-files-found: error
+          retention-days: 3
+      - name: Upload unit test reports
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-unit-test-reports
+          path: src/android/app/build/reports/tests/
+          if-no-files-found: ignore
+          retention-days: 3

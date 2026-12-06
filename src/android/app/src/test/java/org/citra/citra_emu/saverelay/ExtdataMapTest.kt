@@ -181,18 +181,89 @@ class ExtdataMapTest {
     }
 
     @Test
-    fun pulledExtdataWithoutALocalFormattedFolderIsRefused() {
+    fun withNoExtdataFolderTheSaveIsWrittenAndTheExtdataWaits() {
         put("$data/${AzaharLayout.METADATA_FILE}", metadata)
         put("$save/main", "local".toByteArray())
+        val result = SaveMap.writeSave(fs, id, pulled)
+        assertEquals(extId, result.extdataPendingId)
+        assertTrue(result.note("Example Game")!!.contains("Start Example Game"))
+        assertArrayEquals(main, file("$save/main").readBytes())
+        assertFalse(file(AzaharLayout.EXTDATA_ROOT).exists())
+
+        // The pending copy is this device's extdata until it is written, so a push keeps it.
+        val waiting = SaveMap.localSave(fs, id) as LocalSave.Present
+        assertTrue(waiting.extdataPending)
+        assertFalse(waiting.extdataFormatted)
+        assertEquals(
+            listOf("extdata/0000f0e1/a.dat", "extdata/0000f0e1/sub/b.dat", "savedata/main"),
+            waiting.saveSet.files.map { it.path }
+        )
+        assertEquals(listOf(hash(a), hash(b), hash(main)), waiting.saveSet.files.map { it.sha256 })
+
+        // Still no folder, then a folder without its metadata: it keeps waiting.
+        assertFalse(SaveMap.retryPendingExtdata(fs, id))
+        put("$ext/user/game-made.dat", byteArrayOf(3))
+        assertFalse(SaveMap.retryPendingExtdata(fs, id))
+        assertArrayEquals(byteArrayOf(3), file("$ext/user/game-made.dat").readBytes())
+
+        // The game has made its extdata: the next sync writes the pending copy.
+        put("$ext/metadata", extMetadata)
+        put("$ext/icon", icon)
+        assertTrue(SaveMap.retryPendingExtdata(fs, id))
+        assertArrayEquals(a, file("$ext/user/a.dat").readBytes())
+        assertArrayEquals(b, file("$ext/user/sub/b.dat").readBytes())
+        assertFalse(file("$ext/user/game-made.dat").exists())
+        assertArrayEquals(extMetadata, file("$ext/metadata").readBytes())
+        assertArrayEquals(icon, file("$ext/icon").readBytes())
+        assertEquals(listOf("00000001", "00000001.metadata"), file(data).list()!!.sorted())
+        assertEquals(listOf("icon", "metadata", "user"), file(ext).list()!!.sorted())
+        val done = SaveMap.localSave(fs, id) as LocalSave.Present
+        assertFalse(done.extdataPending)
+        assertTrue(done.saveSet.sameContent(waiting.saveSet))
+        assertFalse(SaveMap.retryPendingExtdata(fs, id))
+    }
+
+    @Test
+    fun aPendingPullIsStillWholeOrNothing() {
+        put("$data/${AzaharLayout.METADATA_FILE}", metadata)
+        put("$save/main", "local".toByteArray())
+        val bad = IncomingFile("extdata/0000f0e1/a.dat", a.size.toLong(), hash(b)) {
+            a.inputStream()
+        }
+        assertThrows(SaveWriteException::class.java) {
+            SaveMap.writeSave(fs, id, listOf(incoming("savedata/main", main), bad))
+        }
+        assertArrayEquals("local".toByteArray(), file("$save/main").readBytes())
+        assertEquals(listOf("00000001", "00000001.metadata"), file(data).list()!!.sorted())
+    }
+
+    @Test
+    fun aLaterPullIntoTheMadeFolderDropsTheStalePendingCopy() {
+        put("$data/${AzaharLayout.METADATA_FILE}", metadata)
+        put("$save/main", "local".toByteArray())
+        SaveMap.writeSave(fs, id, pulled)
+        put("$ext/metadata", extMetadata)
+        val newer = "newer extdata".toByteArray()
+        SaveMap.writeSave(
+            fs,
+            id,
+            listOf(incoming("savedata/main", main), incoming("extdata/0000f0e1/a.dat", newer))
+        )
+        assertArrayEquals(newer, file("$ext/user/a.dat").readBytes())
+        assertEquals(listOf("00000001", "00000001.metadata"), file(data).list()!!.sorted())
+        assertFalse(SaveMap.retryPendingExtdata(fs, id))
+        assertArrayEquals(newer, file("$ext/user/a.dat").readBytes())
+    }
+
+    @Test
+    fun anExtdataFolderWithoutMetadataIsRefused() {
+        put("$data/${AzaharLayout.METADATA_FILE}", metadata)
+        put("$save/main", "local".toByteArray())
+        put("$ext/user/old.dat", byteArrayOf(5)) // a folder copied in by hand, no metadata
         val e = assertThrows(ExtdataNotCreatedException::class.java) {
             SaveMap.writeSave(fs, id, pulled)
         }
         assertEquals(extId, e.extdataId)
-        assertFalse(file(AzaharLayout.EXTDATA_ROOT).exists())
-        assertArrayEquals("local".toByteArray(), file("$save/main").readBytes())
-
-        put("$ext/user/old.dat", byteArrayOf(5)) // a folder copied in by hand, no metadata
-        assertThrows(ExtdataNotCreatedException::class.java) { SaveMap.writeSave(fs, id, pulled) }
         assertArrayEquals(byteArrayOf(5), file("$ext/user/old.dat").readBytes())
         assertArrayEquals("local".toByteArray(), file("$save/main").readBytes())
         assertEquals(listOf("00000001", "00000001.metadata"), file(data).list()!!.sorted())
@@ -236,6 +307,20 @@ class ExtdataMapTest {
         assertEquals(listOf("a.dat"), file("$ext/user").list()!!.toList())
         assertEquals(listOf("00000001", "00000001.metadata"), file(data).list()!!.sorted())
         assertEquals(listOf("boss", "icon", "metadata", "user"), file(ext).list()!!.sorted())
+
+        // A committed pull into the pending folder is finished too.
+        file(ext).deleteRecursively()
+        put("$data/${SaveMap.PENDING_NAME}${SaveMap.STAGING_SUFFIX}/0000f0e1/a.dat", a)
+        put("$data/${SaveMap.COMMIT_NAME}", ByteArray(0))
+        SaveMap.recover(fs, id)
+        assertArrayEquals(a, file("$data/${SaveMap.PENDING_NAME}/0000f0e1/a.dat").readBytes())
+        assertEquals(
+            listOf("00000001", "00000001.metadata", SaveMap.PENDING_NAME),
+            file(data).list()!!.sorted()
+        )
+        formattedTitle()
+        file("$ext/user/local-only.dat").delete()
+        put("$ext/user/a.dat", a)
 
         // Without the mark, a half-staged pull is thrown away and the old copy put back.
         file("$ext/user").renameTo(file("$ext/user${SaveMap.REPLACED_SUFFIX}"))

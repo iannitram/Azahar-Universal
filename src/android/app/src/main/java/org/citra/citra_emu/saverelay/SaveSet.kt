@@ -1,5 +1,8 @@
-// Copyright 2026 Azahar-Universal contributors
-// Licensed under GPLv3. Refer to the LICENSE.txt file included.
+// Copyright 2026 Citra Emulator Project / Azahar Emulator Project
+// Licensed under GPLv3 or any later version
+// Refer to the LICENSE.txt file included.
+//
+// Azahar-Universal fork file.
 
 package org.citra.citra_emu.saverelay
 

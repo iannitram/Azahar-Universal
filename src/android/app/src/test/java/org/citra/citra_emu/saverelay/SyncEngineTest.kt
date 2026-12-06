@@ -639,4 +639,85 @@ class SyncEngineTest {
         assertEquals("not_started_yet", launch.outcome)
         assertTrue(ui.notices.isEmpty())
     }
+
+    @Test
+    fun unknownPendingExtdataNeverOverwritesLaterFolderOnNewRevision() {
+        val unknownId = "${AzaharLayout.EXTDATA_ROOT}/00009999"
+        val fallbackTitle = title.copy(exheaderRead = false)
+
+        // First pull (without readable exheader) leaves unknown 00009999 in pending.
+        service.pushFrom(
+            "console",
+            mapOf(
+                "savedata/main" to consoleSave,
+                "extdata/00009999/extra.dat" to "pending extra".toByteArray()
+            )
+        )
+        bootedOnce()
+        engine.launch(fallbackTitle, FakePrompter())
+        assertEquals(listOf(0x00009999L), SaveMap.pendingIds(fs, id))
+
+        // Another title creates extdata/00000000/00009999/ with metadata and user/.
+        put("$unknownId/metadata", ByteArray(16) { 5 })
+        put("$unknownId/user/other.dat", "other title".toByteArray())
+
+        // A new server revision carries 00009999: exheaderRead = true keeps other title intact.
+        service.pushFrom(
+            "console",
+            mapOf(
+                "savedata/main" to "console rev 2".toByteArray(),
+                "extdata/00009999/hijack.dat" to "overwrite".toByteArray()
+            )
+        )
+        val uiTrue = FakePrompter()
+        engine.launch(title, uiTrue)
+        assertArrayEquals("other title".toByteArray(), read("$unknownId/user/other.dat"))
+        assertFalse(File(user, "$unknownId/user/hijack.dat").exists())
+        assertArrayEquals(consoleSave, read("$save/main"))
+        assertTrue(uiTrue.notices.single().contains("unchanged"))
+    }
+
+    @Test
+    fun unknownPendingExtdataWithoutExheaderNeverOverwritesLaterFolder() {
+        val unknownId = "${AzaharLayout.EXTDATA_ROOT}/00009999"
+        val fallbackTitle = title.copy(exheaderRead = false)
+
+        service.pushFrom(
+            "console",
+            mapOf(
+                "savedata/main" to consoleSave,
+                "extdata/00009999/extra.dat" to "pending extra".toByteArray()
+            )
+        )
+        bootedOnce()
+        engine.launch(fallbackTitle, FakePrompter())
+        assertEquals(listOf(0x00009999L), SaveMap.pendingIds(fs, id))
+
+        put("$unknownId/metadata", ByteArray(16) { 5 })
+        put("$unknownId/user/other.dat", "other title".toByteArray())
+
+        // With exheaderRead = false and a new revision carrying 00009999, apply() must refuse.
+        service.pushFrom(
+            "console",
+            mapOf(
+                "savedata/main" to "console rev 2".toByteArray(),
+                "extdata/00009999/hijack2.dat" to "overwrite 2".toByteArray()
+            )
+        )
+        val uiFalse = FakePrompter()
+        engine.launch(fallbackTitle, uiFalse)
+        assertArrayEquals("other title".toByteArray(), read("$unknownId/user/other.dat"))
+        assertFalse(File(user, "$unknownId/user/hijack2.dat").exists())
+        assertArrayEquals(consoleSave, read("$save/main"))
+        assertTrue(uiFalse.notices.single().contains("unchanged"))
+
+        // If a revision without 00009999 resolves via KEEP_SERVER, tidy() also leaves it alone.
+        service.pushFrom("console", mapOf("savedata/main" to "console rev 3".toByteArray()))
+        engine.launch(
+            fallbackTitle,
+            FakePrompter(conflict = mutableListOf(ConflictChoice.KEEP_SERVER))
+        )
+        assertArrayEquals("other title".toByteArray(), read("$unknownId/user/other.dat"))
+        assertFalse(File(user, "$unknownId/user/extra.dat").exists())
+    }
 }

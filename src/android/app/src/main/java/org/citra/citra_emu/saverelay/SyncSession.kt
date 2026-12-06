@@ -63,8 +63,8 @@ class SyncCoordinator(
     var current: Session? = null
         private set
 
-    @Volatile
-    private var pendingSwitch: Session? = null
+    // Single owner of unfinished sessions in launch/quit order (oldest first).
+    private val sessionChain = ArrayDeque<Session>()
 
     @Volatile
     private var activePrompt: PendingPrompt<*>? = null
@@ -113,46 +113,78 @@ class SyncCoordinator(
         promptToCancel?.completeNone()
     }
 
-    /**
-     * Opens a new [Session], chaining any still-running prior session so its quit push finishes
-     * before the new session's launch pull and `awaitQuit` never loses track of it.
-     */
-    fun open(prepare: () -> SessionSetup?): Session = synchronized(lock) {
-        val prev = current?.takeIf { it.hasPendingWork() }
-            ?: pendingSwitch?.takeIf { it.hasPendingWork() }
-        pendingSwitch = null
-        Session(prepare, prev).also { current = it }
+    private fun pruneChainLocked() {
+        sessionChain.removeAll { it.isFinished() }
     }
 
-    /** Records that the next game has no sync session while keeping any unfinished push. */
-    fun openNone() {
+    private fun finishSession(session: Session) {
         synchronized(lock) {
-            val prev = current?.takeIf { it.hasPendingWork() }
-            if (prev != null) {
-                pendingSwitch = prev
-            }
-            current = null
+            sessionChain.remove(session)
+            pruneChainLocked()
         }
     }
 
-    /** Cancels any active session (current or switching) before stopping/destroying the host. */
-    fun cancelCurrent() {
-        val sessions = synchronized(lock) { listOfNotNull(current, pendingSwitch).distinct() }
-        sessions.forEach { it.cancel() }
+    private fun predecessorsOf(session: Session): List<Session> = synchronized(lock) {
+        pruneChainLocked()
+        val idx = sessionChain.indexOfFirst { it === session }
+        if (idx <= 0) emptyList() else sessionChain.take(idx)
     }
 
     /**
-     * Waits at most [timeoutMs] for any active session that may push on quit, invoking [onWaiting]
-     * first when a wait is actually needed.
+     * Opens a new [Session], recording it at the tail of the coordinator's session chain so prior
+     * unfinished sessions serialize before it and `awaitQuit` tracks the whole chain.
+     */
+    fun open(prepare: () -> SessionSetup?): Session {
+        val superseded: Session?
+        val opened = synchronized(lock) {
+            superseded = current
+            pruneChainLocked()
+            Session(prepare).also {
+                sessionChain.addLast(it)
+                current = it
+            }
+        }
+        superseded?.cancel()
+        synchronized(lock) { pruneChainLocked() }
+        return opened
+    }
+
+    /** Marks the next game as unsynced while keeping unfinished pushes in the chain. */
+    fun openNone() {
+        val superseded: Session?
+        synchronized(lock) {
+            superseded = current
+            current = null
+            pruneChainLocked()
+        }
+        superseded?.cancel()
+        synchronized(lock) { pruneChainLocked() }
+    }
+
+    /** Cancels all unfinished sessions in the chain before stopping or destroying the host. */
+    fun cancelCurrent() {
+        val sessions = synchronized(lock) {
+            pruneChainLocked()
+            sessionChain.toList()
+        }
+        sessions.forEach { it.cancel() }
+        synchronized(lock) { pruneChainLocked() }
+    }
+
+    /**
+     * Waits at most [timeoutMs] for any unfinished session in the chain that may push on quit,
+     * invoking [onWaiting] first when waiting on a session that actually booted (or wasn't
+     * cancelled before boot).
      */
     fun awaitQuit(timeoutMs: Long = quitWaitMs, onWaiting: () -> Unit = {}) {
         val toWait = synchronized(lock) {
-            listOfNotNull(pendingSwitch, current)
-                .distinct()
-                .filter { it.hasPendingWork() && !it.launchSkipsPush }
+            pruneChainLocked()
+            sessionChain.filter { it.hasPendingWork() && !it.launchSkipsPush }
         }
         if (toWait.isEmpty()) return
-        onWaiting()
+        if (toWait.any { it.booted || !it.cancelled }) {
+            onWaiting()
+        }
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
         for (session in toWait) {
             val remainingMs = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime())
@@ -161,6 +193,7 @@ class SyncCoordinator(
                 return
             }
         }
+        synchronized(lock) { pruneChainLocked() }
     }
 
     /** Cancels any booting session and waits boundedly for its quit before switching games. */
@@ -169,9 +202,13 @@ class SyncCoordinator(
         awaitQuit(timeoutMs, onWaiting)
     }
 
-    private fun activeHost(): SyncHost? = host?.takeIf { it.isAlive }
+    private fun activeHost(): SyncHost? = synchronized(lock) {
+        host?.takeIf { !recreating && it.isAlive && !it.isChangingConfigurations }
+    }
 
-    private fun isHostRecreating(): Boolean = recreating || (host?.isChangingConfigurations == true)
+    private fun isHostRecreating(): Boolean = synchronized(lock) {
+        recreating || (host?.isChangingConfigurations == true)
+    }
 
     private fun awaitActiveHost(isCancelled: () -> Boolean): SyncHost? {
         activeHost()?.let { return it }
@@ -192,7 +229,11 @@ class SyncCoordinator(
                 if (activePrompt === prompt) activePrompt = null
                 return
             }
-            if (host !== targetHost || !targetHost.isAlive || targetHost.isChangingConfigurations) {
+            if (recreating ||
+                host !== targetHost ||
+                !targetHost.isAlive ||
+                targetHost.isChangingConfigurations
+            ) {
                 return
             }
             prompt.slot = slot
@@ -225,11 +266,13 @@ class SyncCoordinator(
         )
         if (handle == null) return
         val dismissImmediately = synchronized(lock) {
-            val valid = slot.active &&
+            val valid = !recreating &&
+                slot.active &&
                 prompt.slot === slot &&
                 !prompt.answer.isDone &&
                 !prompt.session.cancelled &&
                 host === targetHost &&
+                targetHost.isAlive &&
                 !targetHost.isChangingConfigurations
             if (valid) {
                 slot.handle = handle
@@ -284,10 +327,7 @@ class SyncCoordinator(
     }
 
     /** One game launch, from the pull before boot to the push after it stops. */
-    inner class Session internal constructor(
-        private val prepare: () -> SessionSetup?,
-        private val previous: Session? = null
-    ) {
+    inner class Session internal constructor(private val prepare: () -> SessionSetup?) {
         private val stateLock = Any()
 
         @Volatile
@@ -298,10 +338,19 @@ class SyncCoordinator(
         internal var started = false
             private set
 
+        @Volatile
+        internal var booted = false
+            private set
+
         private val ended = AtomicBoolean(false)
         internal val done = CountDownLatch(1)
+        private val doneFuture = CompletableFuture<Void?>()
+        private val cancelFuture = CompletableFuture<Void?>()
 
+        @Volatile
         private var engine: SyncEngine? = null
+
+        @Volatile
         private var title: SyncTitle? = null
 
         @Volatile
@@ -312,16 +361,33 @@ class SyncCoordinator(
 
         internal fun hasPendingWork(): Boolean = started && done.count > 0L
 
+        internal fun isFinished(): Boolean = done.count == 0L
+
+        private fun awaitDoneOrCancel(cancelSignal: CompletableFuture<Void?>, timeoutMs: Long) {
+            if (done.count == 0L || cancelSignal.isDone) return
+            try {
+                CompletableFuture.anyOf(doneFuture, cancelSignal)
+                    .get(timeoutMs, TimeUnit.MILLISECONDS)
+            } catch (_: TimeoutException) {
+            }
+        }
+
         /** The fragment stopped the game (or never got to start it). */
         fun cancel() {
+            val unstarted: Boolean
             synchronized(stateLock) {
                 cancelled = true
+                unstarted = !started
             }
+            cancelFuture.complete(null)
             val promptToCancel = synchronized(lock) {
                 activePrompt?.takeIf { it.session === this }
             }
             if (promptToCancel != null) {
                 cancelPrompt(promptToCancel)
+            }
+            if (unstarted) {
+                gameEnded()
             }
         }
 
@@ -332,18 +398,20 @@ class SyncCoordinator(
          */
         fun beforeBoot(): Boolean {
             synchronized(stateLock) {
-                if (cancelled) return false
+                if (cancelled || current !== this) return false
                 started = true
             }
-            val prev = previous
-            if (prev != null && prev.hasPendingWork()) {
+            val predecessors = predecessorsOf(this)
+            if (predecessors.any { it.done.count > 0L }) {
                 val prompter = Prompter(this)
                 prompter.progress(Words.SAVING)
-                while (!cancelled && prev.done.count > 0L) {
-                    if (awaitActiveHost { cancelled } == null) return false
-                    prev.done.await(100, TimeUnit.MILLISECONDS)
+                for (prev in predecessors) {
+                    while (!cancelled && current === this && prev.done.count > 0L) {
+                        if (awaitActiveHost { cancelled } == null) return false
+                        prev.awaitDoneOrCancel(cancelFuture, 100L)
+                    }
+                    if (cancelled || current !== this) return false
                 }
-                if (cancelled) return false
             }
             val prompter = Prompter(this)
             val result = try {
@@ -368,7 +436,7 @@ class SyncCoordinator(
             }
             launch = result
             log("launch: ${result.outcome}")
-            if (cancelled) return false
+            if (cancelled || current !== this) return false
             val liveHost = awaitActiveHost { cancelled }
             if (!result.boot) {
                 if (!cancelled && liveHost != null) {
@@ -380,7 +448,11 @@ class SyncCoordinator(
                 }
                 return false
             }
-            return liveHost != null && !cancelled
+            val shouldBoot = liveHost != null && current === this && !cancelled
+            if (shouldBoot) {
+                booted = true
+            }
+            return shouldBoot
         }
 
         /**
@@ -392,7 +464,7 @@ class SyncCoordinator(
             val e = engine
             val t = title
             if (launch?.pushAtQuit != true || e == null || t == null) {
-                done.countDown()
+                completeDone()
                 return
             }
             try {
@@ -400,15 +472,26 @@ class SyncCoordinator(
             } catch (x: Exception) {
                 log("could not flag the push: ${x.javaClass.simpleName}")
             }
-            worker.execute {
-                try {
-                    log("quit: ${e.quit(t).outcome}")
-                } catch (x: Exception) {
-                    log("quit push failed: ${x.javaClass.simpleName}")
-                } finally {
-                    done.countDown()
+            try {
+                worker.execute {
+                    try {
+                        log("quit: ${e.quit(t).outcome}")
+                    } catch (x: Exception) {
+                        log("quit push failed: ${x.javaClass.simpleName}")
+                    } finally {
+                        completeDone()
+                    }
                 }
+            } catch (x: Exception) {
+                log("could not queue quit push: ${x.javaClass.simpleName}")
+                completeDone()
             }
+        }
+
+        private fun completeDone() {
+            done.countDown()
+            doneFuture.complete(null)
+            finishSession(this)
         }
     }
 
@@ -469,7 +552,6 @@ class SyncCoordinator(
         )
 
         private fun <T> ask(none: T, message: String, answers: List<Pair<String, T>>): T {
-            val initialHost = awaitActiveHost { session.cancelled } ?: return none
             if (session.cancelled) return none
             val prompt = PendingPrompt(
                 session,
@@ -478,12 +560,32 @@ class SyncCoordinator(
                 answers.map { it.first },
                 answers.map { it.second }
             )
-            synchronized(lock) {
+            val initialHost: SyncHost? = synchronized(lock) {
                 if (session.cancelled) return none
-                activePrompt = prompt
+                val live = host?.takeIf {
+                    !recreating && it.isAlive && !it.isChangingConfigurations
+                }
+                when {
+                    live != null -> {
+                        activePrompt = prompt
+                        live
+                    }
+
+                    recreating || host?.isChangingConfigurations == true -> {
+                        activePrompt = prompt
+                        null
+                    }
+
+                    else -> {
+                        if (activePrompt === prompt) activePrompt = null
+                        return none
+                    }
+                }
             }
-            initialHost.runOnUi { presentPrompt(initialHost, prompt) }
-            var recreatingSince = 0L
+            if (initialHost != null) {
+                initialHost.runOnUi { presentPrompt(initialHost, prompt) }
+            }
+            var recreatingSince = if (initialHost == null) System.nanoTime() else 0L
             while (true) {
                 try {
                     return prompt.answer.get(100, TimeUnit.MILLISECONDS)

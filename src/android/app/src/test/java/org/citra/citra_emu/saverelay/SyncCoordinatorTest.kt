@@ -14,6 +14,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import org.junit.After
@@ -38,6 +39,8 @@ class SyncCoordinatorTest {
     private val titleA = SyncTitle(idA, "Game A", listOf(0xf0e1L))
     private val idB = "0004000000f0e200"
     private val titleB = SyncTitle(idB, "Game B", listOf(0xf0e2L))
+    private val idC = "0004000000f0e300"
+    private val titleC = SyncTitle(idC, "Game C", listOf(0xf0e3L))
 
     @After
     fun tearDown() {
@@ -59,7 +62,19 @@ class SyncCoordinatorTest {
 
     private class FakeHost : SyncHost {
         @Volatile
-        override var isAlive = true
+        private var alive = true
+
+        @Volatile
+        var onIsAliveRead: (() -> Unit)? = null
+
+        override var isAlive: Boolean
+            get() {
+                onIsAliveRead?.invoke()
+                return alive
+            }
+            set(value) {
+                alive = value
+            }
 
         @Volatile
         override var isChangingConfigurations = false
@@ -69,7 +84,9 @@ class SyncCoordinatorTest {
 
         val shownPrompts = CopyOnWriteArrayList<String>()
         val progressMessages = CopyOnWriteArrayList<String>()
+        val notices = CopyOnWriteArrayList<String>()
         val promptShownLatch = AtomicReference(CountDownLatch(1))
+        val noticeShownLatch = AtomicReference(CountDownLatch(1))
 
         private var activeSelect: ((Int) -> Unit)? = null
         private var activeDismiss: (() -> Unit)? = null
@@ -83,7 +100,10 @@ class SyncCoordinatorTest {
             progressMessages += text
         }
 
-        override fun showNotice(text: String) = Unit
+        override fun showNotice(text: String) {
+            notices += text
+            noticeShownLatch.get().countDown()
+        }
 
         override fun showPrompt(
             message: String,
@@ -423,5 +443,363 @@ class SyncCoordinatorTest {
 
         assertTrue(emuDone.await(3, TimeUnit.SECONDS))
         assertFalse(bootResult.get())
+    }
+
+    @Test
+    fun switchCancelsBeforeStopAndSupersededSessionNeverBoots() {
+        val serviceA = FakeService().apply {
+            pushFrom("console", mapOf("savedata/main" to "a server".toByteArray()))
+        }
+        prepareLocal(idA, "a local".toByteArray())
+        prepareLocal(idB, "b local".toByteArray())
+
+        val pullStarted = CountDownLatch(1)
+        val releasePull = CountDownLatch(1)
+        val innerA = FakeRelay(serviceA)
+        val slowA = object : RelayClient by innerA {
+            override fun pull(manifestJson: String, savesDir: String, resolve: String?): String {
+                if (resolve == null) {
+                    pullStarted.countDown()
+                    releasePull.await(5, TimeUnit.SECONDS)
+                }
+                return innerA.pull(manifestJson, savesDir, resolve)
+            }
+        }
+
+        val coordinator = SyncCoordinator(worker, quitWaitMs = 50, recreateWaitMs = 500)
+        val host = FakeHost()
+        coordinator.attach(host)
+
+        // Part 1: cancelling before stop cancels in-flight beforeBoot and skips "Saving..." toast.
+        val sessionA = coordinator.open { SessionSetup(titleA, SyncEngine(slowA, fs, work)) }
+        val bootA = AtomicReference<Boolean>()
+        val emuA = CountDownLatch(1)
+        Thread {
+            bootA.set(sessionA.beforeBoot())
+            sessionA.gameEnded()
+            emuA.countDown()
+        }.start()
+
+        assertTrue(pullStarted.await(3, TimeUnit.SECONDS))
+        coordinator.cancelCurrent()
+        assertTrue(sessionA.cancelled)
+        releasePull.countDown()
+        val savingToasts = AtomicInteger(0)
+        coordinator.awaitQuit(timeoutMs = 50) { savingToasts.incrementAndGet() }
+
+        assertTrue(emuA.await(3, TimeUnit.SECONDS))
+        assertFalse(bootA.get())
+        assertEquals(0, savingToasts.get())
+        assertEquals(null, serviceA.mark)
+
+        // Part 2: a booting old game superseded by open(B) never boots even if pull finishes.
+        val pull2Started = CountDownLatch(1)
+        val releasePull2 = CountDownLatch(1)
+        val serviceA2 = FakeService().apply {
+            pushFrom("console", mapOf("savedata/main" to "a2 server".toByteArray()))
+        }
+        val innerA2 = FakeRelay(serviceA2)
+        val slowA2 = object : RelayClient by innerA2 {
+            override fun pull(manifestJson: String, savesDir: String, resolve: String?): String {
+                if (resolve == null) {
+                    pull2Started.countDown()
+                    releasePull2.await(5, TimeUnit.SECONDS)
+                }
+                return innerA2.pull(manifestJson, savesDir, resolve)
+            }
+        }
+        val sessionA2 = coordinator.open { SessionSetup(titleA, SyncEngine(slowA2, fs, work)) }
+        val bootA2 = AtomicReference<Boolean>()
+        val emuA2 = CountDownLatch(1)
+        Thread {
+            bootA2.set(sessionA2.beforeBoot())
+            sessionA2.gameEnded()
+            emuA2.countDown()
+        }.start()
+
+        assertTrue(pull2Started.await(3, TimeUnit.SECONDS))
+        coordinator.open { SessionSetup(titleB, SyncEngine(FakeRelay(FakeService()), fs, work)) }
+        releasePull2.countDown()
+
+        assertTrue(emuA2.await(3, TimeUnit.SECONDS))
+        assertFalse(bootA2.get())
+    }
+
+    @Test
+    fun doubleSwitchPreservesSlowQuitOrdering() {
+        val serviceA = FakeService()
+        val serviceB = FakeService()
+        val serviceC = FakeService().apply {
+            pushFrom("console", mapOf("savedata/main" to "game c server".toByteArray()))
+        }
+        prepareLocal(idA, "game a local".toByteArray())
+        prepareLocal(idB, "game b local".toByteArray())
+        prepareLocal(idC, "game c local".toByteArray())
+
+        val events = CopyOnWriteArrayList<String>()
+        val releaseShutdownA = CountDownLatch(1)
+        val innerA = FakeRelay(serviceA)
+        val relayA = object : RelayClient by innerA {
+            override fun push(manifestJson: String, savesDir: String, resolve: String?): String {
+                events += "pushA:start"
+                return innerA.push(manifestJson, savesDir, resolve).also { events += "pushA:end" }
+            }
+        }
+        val innerC = FakeRelay(serviceC)
+        val relayC = object : RelayClient by innerC {
+            override fun pull(manifestJson: String, savesDir: String, resolve: String?): String {
+                events += "pullC:start"
+                return innerC.pull(manifestJson, savesDir, resolve).also { events += "pullC:end" }
+            }
+        }
+
+        val coordinator = SyncCoordinator(worker, quitWaitMs = 20, recreateWaitMs = 500)
+        val host = FakeHost()
+        coordinator.attach(host)
+
+        val sessionA = coordinator.open { SessionSetup(titleA, SyncEngine(relayA, fs, work)) }
+        assertTrue(sessionA.beforeBoot())
+        val emuA = CountDownLatch(1)
+        Thread {
+            // Game A is still shutting down (TryShutdown) before gameEnded() queues pushA.
+            releaseShutdownA.await(5, TimeUnit.SECONDS)
+            sessionA.gameEnded()
+            emuA.countDown()
+        }.start()
+
+        // First switch A -> B while A is still shutting down; B begins waiting on A.
+        coordinator.prepareSwitch(timeoutMs = 20)
+        val sessionB = coordinator.open {
+            SessionSetup(titleB, SyncEngine(FakeRelay(serviceB), fs, work))
+        }
+        val bootB = AtomicReference<Boolean>()
+        val emuB = CountDownLatch(1)
+        Thread {
+            bootB.set(sessionB.beforeBoot())
+            sessionB.gameEnded()
+            emuB.countDown()
+        }.start()
+        Thread.sleep(40)
+
+        // Second switch B -> C before B boots: C's pull must still wait for A's quit push.
+        coordinator.prepareSwitch(timeoutMs = 20)
+        val sessionC = coordinator.open { SessionSetup(titleC, SyncEngine(relayC, fs, work)) }
+        val bootC = AtomicReference<Boolean>()
+        val emuC = CountDownLatch(1)
+        Thread {
+            bootC.set(sessionC.beforeBoot())
+            sessionC.gameEnded()
+            emuC.countDown()
+        }.start()
+
+        Thread.sleep(100)
+        assertFalse(events.contains("pullC:start"))
+
+        releaseShutdownA.countDown()
+        assertTrue(emuA.await(3, TimeUnit.SECONDS))
+        assertTrue(emuB.await(3, TimeUnit.SECONDS))
+        assertTrue(emuC.await(3, TimeUnit.SECONDS))
+        assertFalse(bootB.get())
+        assertTrue(bootC.get())
+
+        val pushEndIdx = events.indexOf("pushA:end")
+        val pullStartIdx = events.indexOf("pullC:start")
+        assertTrue(
+            "expected pushA:end before pullC:start in $events",
+            pushEndIdx in 0 until pullStartIdx
+        )
+        assertArrayEquals(
+            "game c server".toByteArray(),
+            File(user, "${AzaharLayout.saveDir(idC)}/main").readBytes()
+        )
+    }
+
+    @Test
+    fun doubleSwitchToOpenNoneAndMidChainFinishWaitForFirstQuit() {
+        val serviceA = FakeService()
+        val serviceB = FakeService()
+        prepareLocal(idA, "game a".toByteArray())
+        prepareLocal(idB, "game b".toByteArray())
+
+        // Case 1: A -> B -> openNone while A's quit push is slow.
+        val quitStarted = AtomicReference(CountDownLatch(1))
+        val releaseQuitA = AtomicReference(CountDownLatch(1))
+        val innerA = FakeRelay(serviceA)
+        val relayA = object : RelayClient by innerA {
+            override fun push(manifestJson: String, savesDir: String, resolve: String?): String {
+                quitStarted.get().countDown()
+                releaseQuitA.get().await(5, TimeUnit.SECONDS)
+                return innerA.push(manifestJson, savesDir, resolve)
+            }
+        }
+
+        val coordinator = SyncCoordinator(worker, quitWaitMs = 20, recreateWaitMs = 500)
+        val host = FakeHost()
+        coordinator.attach(host)
+
+        val sessionA = coordinator.open { SessionSetup(titleA, SyncEngine(relayA, fs, work)) }
+        assertTrue(sessionA.beforeBoot())
+        sessionA.gameEnded()
+        assertTrue(quitStarted.get().await(3, TimeUnit.SECONDS))
+
+        coordinator.prepareSwitch(timeoutMs = 20)
+        val sessionB = coordinator.open {
+            SessionSetup(titleB, SyncEngine(FakeRelay(serviceB), fs, work))
+        }
+        val emuB = CountDownLatch(1)
+        Thread {
+            sessionB.beforeBoot()
+            sessionB.gameEnded()
+            emuB.countDown()
+        }.start()
+        Thread.sleep(40)
+
+        coordinator.prepareSwitch(timeoutMs = 20)
+        coordinator.openNone()
+
+        val waited1 = AtomicInteger(0)
+        val awaitThread1 = Thread {
+            coordinator.awaitQuit(timeoutMs = 3000) { waited1.incrementAndGet() }
+        }
+        awaitThread1.start()
+        Thread.sleep(60)
+        assertTrue(awaitThread1.isAlive)
+        releaseQuitA.get().countDown()
+        awaitThread1.join(3000)
+        assertTrue(emuB.await(3, TimeUnit.SECONDS))
+        assertEquals(1, waited1.get())
+        assertEquals(0L, sessionA.done.count)
+
+        // Case 2: finish mid-chain (A -> B, then onDestroy isFinishing while B is awaiting A).
+        quitStarted.set(CountDownLatch(1))
+        releaseQuitA.set(CountDownLatch(1))
+        val sessionA2 = coordinator.open { SessionSetup(titleA, SyncEngine(relayA, fs, work)) }
+        assertTrue(sessionA2.beforeBoot())
+        sessionA2.gameEnded()
+        assertTrue(quitStarted.get().await(3, TimeUnit.SECONDS))
+
+        coordinator.prepareSwitch(timeoutMs = 20)
+        val sessionB2 = coordinator.open {
+            SessionSetup(titleB, SyncEngine(FakeRelay(serviceB), fs, work))
+        }
+        val emuB2 = CountDownLatch(1)
+        Thread {
+            sessionB2.beforeBoot()
+            sessionB2.gameEnded()
+            emuB2.countDown()
+        }.start()
+        Thread.sleep(40)
+
+        coordinator.cancelCurrent()
+        val waited2 = AtomicInteger(0)
+        val awaitThread2 = Thread {
+            coordinator.awaitQuit(timeoutMs = 3000) { waited2.incrementAndGet() }
+        }
+        awaitThread2.start()
+        Thread.sleep(60)
+        assertTrue(awaitThread2.isAlive)
+        releaseQuitA.get().countDown()
+        awaitThread2.join(3000)
+        assertTrue(emuB2.await(3, TimeUnit.SECONDS))
+        assertEquals(1, waited2.get())
+        assertEquals(0L, sessionA2.done.count)
+    }
+
+    @Test
+    fun recreationBetweenAskHostCheckAndRegistrationShowsPromptOnNewHost() {
+        val service = FakeService().apply {
+            pushFrom("console", mapOf("savedata/main" to "server".toByteArray()))
+            mark = "console"
+        }
+        prepareLocal(idA, "local".toByteArray())
+        val innerRelay = FakeRelay(service)
+        val host1 = FakeHost()
+        val host2 = FakeHost()
+        val coordinator = SyncCoordinator(worker, quitWaitMs = 500, recreateWaitMs = 2000)
+        coordinator.attach(host1)
+
+        val armed = AtomicBoolean(false)
+        val fired = AtomicBoolean(false)
+        host1.onIsAliveRead = {
+            if (armed.get() && fired.compareAndSet(false, true)) {
+                val recreated = CountDownLatch(1)
+                Thread {
+                    host1.isChangingConfigurations = true
+                    coordinator.detach(host1)
+                    host1.isAlive = false
+                    coordinator.attach(host2)
+                    recreated.countDown()
+                }.start()
+                recreated.await(50, TimeUnit.MILLISECONDS)
+            }
+        }
+        val relay = object : RelayClient by innerRelay {
+            override fun pull(manifestJson: String, savesDir: String, resolve: String?): String {
+                val res = innerRelay.pull(manifestJson, savesDir, resolve)
+                armed.set(true)
+                return res
+            }
+        }
+
+        val session = coordinator.open { SessionSetup(titleA, SyncEngine(relay, fs, work)) }
+        val bootResult = AtomicReference<Boolean>()
+        val emuDone = CountDownLatch(1)
+        Thread {
+            bootResult.set(session.beforeBoot())
+            session.gameEnded()
+            emuDone.countDown()
+        }.start()
+
+        assertTrue(host2.promptShownLatch.get().await(3, TimeUnit.SECONDS))
+        assertEquals(1, host2.shownPrompts.size)
+        host2.select(1)
+
+        assertTrue(emuDone.await(3, TimeUnit.SECONDS))
+        assertTrue(bootResult.get())
+    }
+
+    @Test
+    fun activeHostReturnsNullWhileRecreatingAndWaitsForNewHost() {
+        val service = FakeService().apply { reachable = false }
+        prepareLocal(idA, "local".toByteArray())
+        val fallbackNotices = CopyOnWriteArrayList<String>()
+        val coordinator = SyncCoordinator(
+            worker,
+            quitWaitMs = 500,
+            recreateWaitMs = 2000,
+            onFallbackNotice = { fallbackNotices += it }
+        )
+        val host1 = FakeHost()
+        val host2 = FakeHost()
+        coordinator.attach(host1)
+
+        // Detach for configuration change while host1.isAlive is still true (pre-super.onDestroy).
+        host1.isChangingConfigurations = true
+        coordinator.detach(host1)
+
+        val session = coordinator.open {
+            SessionSetup(titleA, SyncEngine(FakeRelay(service), fs, work))
+        }
+        val bootResult = AtomicReference<Boolean>()
+        val emuDone = CountDownLatch(1)
+        Thread {
+            bootResult.set(session.beforeBoot())
+            session.gameEnded()
+            emuDone.countDown()
+        }.start()
+
+        // While recreating, activeHost() must return null so notice waits rather than using host1.
+        Thread.sleep(100)
+        assertTrue(host1.notices.isEmpty())
+        assertTrue(fallbackNotices.isEmpty())
+
+        host1.isAlive = false
+        coordinator.attach(host2)
+
+        assertTrue(host2.noticeShownLatch.get().await(3, TimeUnit.SECONDS))
+        assertTrue(emuDone.await(3, TimeUnit.SECONDS))
+        assertTrue(bootResult.get())
+        assertEquals(1, host2.notices.size)
+        assertTrue(fallbackNotices.isEmpty())
     }
 }

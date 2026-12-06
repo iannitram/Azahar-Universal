@@ -60,9 +60,8 @@ class SaveSyncPaths(filesDir: File) {
  * - `EmulationFragment`: [open] when the fragment makes its emulation state, [Session.beforeBoot]
  *   on the emulation thread before `NativeLibrary.run`, [Session.gameEnded] when it returns,
  *   [Session.cancel] when the fragment stops the game;
- * - `EmulationActivity`: [attach]/[detach] for dialogs and the syncing line, [prepareSwitch] in
- *   `onNewIntent` before switching games, and [cancelCurrent]/[awaitQuit] in `onDestroy` when
- *   the activity is finishing.
+ * - `EmulationActivity`: [attach]/[detach] for dialogs and the syncing line, and
+ *   [cancelCurrent]/[awaitQuit] around stopping emulation in `onNewIntent` and `onDestroy`.
  * The background checkpoint (`onPause`, [SyncEngine.checkpoint]) is #12.
  */
 object SaveSync {
@@ -175,13 +174,6 @@ object SaveSync {
      */
     fun awaitQuit(timeoutMs: Long = QUIT_WAIT_MS) =
         coordinator.awaitQuit(timeoutMs) { showSavingToast() }
-
-    /**
-     * Called by the activity before switching games (`onNewIntent`): cancels any booting sync
-     * session and waits at most [timeoutMs] for the stopping game's final push.
-     */
-    fun prepareSwitch(timeoutMs: Long = QUIT_WAIT_MS) =
-        coordinator.prepareSwitch(timeoutMs) { showSavingToast() }
 
     private fun showSavingToast() {
         val show = {

@@ -184,10 +184,11 @@ class EmulationActivity : AppCompatActivity() {
         }
         setIntent(intent)
 
+        // Azahar-Universal: cancel any booting sync before stopping emulation (#4)
+        SaveSync.cancelCurrent()
         NativeLibrary.stopEmulation()
         NativeLibrary.playTimeManagerStop()
-        // Azahar-Universal: cancel any booting sync and wait for the old game's push (#4)
-        SaveSync.prepareSwitch()
+        SaveSync.awaitQuit()
 
         isEmulationReady = false
         isRotationBlocked = true

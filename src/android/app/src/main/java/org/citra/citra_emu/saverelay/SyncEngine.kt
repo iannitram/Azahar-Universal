@@ -260,14 +260,9 @@ class SyncEngine(
 
     /** Finishes a pull that was cut short and writes extdata that waited for its folder. */
     private fun tidy(title: SyncTitle) {
-        val ids = idsOnDevice(title)
-        SaveMap.recover(fs, title.titleId, ids)
-        val retryIds = if (title.exheaderRead) title.extdataIds else ids
-        SaveMap.retryPendingExtdata(fs, title.titleId, retryIds)
+        SaveMap.recover(fs, title.titleId, title.extdataIds)
+        SaveMap.retryPendingExtdata(fs, title.titleId, title.extdataIds)
     }
-
-    private fun idsOnDevice(title: SyncTitle) =
-        (title.extdataIds + SaveMap.pendingIds(fs, title.titleId)).distinct()
 
     /**
      * The game has never made its save here: Azahar would format it at the first boot and delete
@@ -305,7 +300,7 @@ class SyncEngine(
         try {
             val incoming = stagedFiles(savesDir(title))
             incoming.forEach { AzaharLayout.requireSafeRelative(it.path) }
-            val expectedIds = idsOnDevice(title)
+            val expectedIds = title.extdataIds
             // When the exheader could not be read (e.g. fd:// launches), incoming extdata for
             // an unknown id without an existing folder may wait in pending; existing user/ folders
             // and readable exheaders never accept unexpected extdata ids.
@@ -339,7 +334,7 @@ class SyncEngine(
         val dir = savesDir(title)
         dir.deleteRecursively()
         dir.mkdirs()
-        for ((entry, source) in SaveMap.localFiles(fs, title.titleId, idsOnDevice(title))) {
+        for ((entry, source) in SaveMap.localFiles(fs, title.titleId, title.extdataIds)) {
             val target = File(dir, entry.path)
             target.parentFile?.mkdirs()
             fs.openInput(source).use { input -> target.outputStream().use { input.copyTo(it) } }

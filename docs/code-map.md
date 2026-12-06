@@ -15,7 +15,7 @@ Drafted at Spec, 2026-12-05, against upstream `104e0d17c`. Nothing of the delta 
 | `.../utils/EmulationLifecycleUtil.kt` | shutdown and pause/resume hook lists | #4 registers its push here rather than editing upstream's call sites |
 | `.../NativeLibrary.kt` | JNI calls into the core (`stopEmulation`, `playTimeManagerGetCurrentTitleId`, ...) | title id of the running game |
 | `.../model/Game.kt` | a game in the list (`titleId`, `path`) and its launch intent | title id before launch |
-| `.../adapters/GameAdapter.kt` | the game list, its long-press menu and `getGameDirectories()`, which builds the save, extdata, update and DLC paths from the title id | the save path rule #3 must match; the game menu gets "Backups" (#6) and "Sync now" (S3) |
+| `.../adapters/GameAdapter.kt` | the game list, its long-press menu and `getGameDirectories()`, which builds the save, extdata, update and DLC paths from the title id | the save path rule #3 must match; the game menu gets "Backups" (#6) and "Sync now" (S2) |
 | `.../utils/DocumentsTree.kt`, `CitraApplication.documentsTree` | the user folder, reached through the Storage Access Framework tree the player picked (`folderUriHelper`, `copyFile`, `renameFile`, `deleteDocument`) | #3 and #4 read and write saves only through this |
 | `.../features/settings/` (`model/CitraSettings.kt` sections, `ui/SettingsFragmentPresenter.kt`) | the settings screens, one `SECTION_*` per screen | #5 adds a Save sync section |
 | `.../fragments/LicensesFragment.kt` | the licences list | #2 adds save-relay (MIT) |
@@ -80,4 +80,4 @@ game list tap -> EmulationActivity.onCreate
 - New code goes in the `saverelay` package; upstream files get only the few calls that hook it in, so upstream merges (#7) stay easy.
 - Upstream's whitespace rules hold for every file we add (`hooks/pre-commit`, clang-format and ktlint in CI).
 - Licence headers: upstream's check (`.ci/license-header.rb`, run by `license-header.yml` on PRs to `master`) wants the Citra/Azahar header on every changed `.kt`. Our own new files say `// Copyright 2026 Azahar-Universal contributors`, `// Licensed under GPLv3 or any later version`, `// Refer to the LICENSE.txt file included.`; imported peer files keep their author's header. Both fail upstream's check by design (its own message allows that for code not by the Azahar team); #8 runs a fork variant that accepts these two forms.
-- No game data, saves, keys or dumps in any file, test or log (M14).
+- No game data, saves, keys or dumps in any file, test or log (M8; M14 in save-relay).

@@ -99,7 +99,13 @@ class AzaharLayoutTest {
     fun incomingPathsAreChecked() {
         AzaharLayout.requireSafeRelative("savedata/main")
         AzaharLayout.requireSafeRelative("savedata/sub/x.bin")
+        AzaharLayout.requireSafeRelative("savedata/My Save (1) [v2], #3!.bin")
         listOf(
+            "savedata/caf\u00e9.bin",
+            "savedata/\u30bb\u30fc\u30d6.bin",
+            "savedata/a\tb",
+            "savedata/a\nb",
+            "savedata/a\u007fb",
             "",
             "/abs",
             "savedata",

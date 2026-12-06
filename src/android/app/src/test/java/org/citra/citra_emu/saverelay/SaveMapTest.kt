@@ -202,6 +202,7 @@ class SaveMapTest {
             listOf(incoming("savedata/../00000001.metadata", ByteArray(16))),
             listOf(incoming("savedata/a", main), incoming("savedata/a", main)),
             listOf(incoming("savedata/a", main), incoming("savedata/a/b", main)),
+            listOf(incoming("extdata/0000f0e1/a", main)),
             listOf(IncomingFile("savedata/a", 1, "nothex") { main.inputStream() })
         ).forEach { files ->
             assertThrows(Exception::class.java) { SaveMap.writeSave(fs, id, files) }
@@ -213,23 +214,24 @@ class SaveMapTest {
     @Test
     fun recoverPutsBackACutShortSwap() {
         put("$data/${AzaharLayout.METADATA_FILE}", metadata)
-        put("$data/${SaveMap.REPLACED_NAME}/main", "old".toByteArray())
-        put("$data/${SaveMap.STAGING_NAME}/main", "half".toByteArray())
+        put("$data/00000001${SaveMap.REPLACED_SUFFIX}/main", "old".toByteArray())
+        put("$data/00000001${SaveMap.STAGING_SUFFIX}/main", "half".toByteArray())
         SaveMap.recover(fs, id)
         assertArrayEquals("old".toByteArray(), file("$save/main").readBytes())
         assertEquals(listOf("00000001", "00000001.metadata"), file(data).list()!!.sorted())
 
-        put("$data/${SaveMap.REPLACED_NAME}/main", "older".toByteArray())
+        put("$data/00000001${SaveMap.REPLACED_SUFFIX}/main", "older".toByteArray())
         SaveMap.recover(fs, id)
         assertArrayEquals("old".toByteArray(), file("$save/main").readBytes())
-        assertFalse(file("$data/${SaveMap.REPLACED_NAME}").exists())
+        assertFalse(file("$data/00000001${SaveMap.REPLACED_SUFFIX}").exists())
     }
 
     @Test
-    fun relayManifestOnlyTakesSaveData() {
+    fun relayManifestTakesSaveDataAndExtdata() {
         assertEquals(
-            """{"format":2,"id":"3ds-$id","name":"Example","saves":{},""" +
-                """"saves_from":"launcher","include":["savedata/**"],"exclude":[],""" +
+            """{"format":"2","id":"3ds-$id","name":"Example","saves":{},""" +
+                """"saves_from":"launcher","include":["savedata/**","extdata/**"],""" +
+                """"exclude":[],""" +
                 """"strict_scope":true}""",
             SaveMap.relayManifestJson(id.uppercase(), "Example")
         )

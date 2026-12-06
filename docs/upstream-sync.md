@@ -1,0 +1,107 @@
+# Upstream sync
+
+How Azahar-Universal takes in new work from upstream Azahar ([azahar-emu/azahar](https://github.com/azahar-emu/azahar)). An upstream sync is a real `git merge` of upstream's `master` into ours, on a `sync/<date>` branch, opened as a PR into our `master`. Never a cherry-pick, rebase or squash: a merge keeps upstream's history and commit SHAs, so the next sync only brings in what is new.
+
+**Never contact upstream.** Fetch from it, nothing else. No pushes, issues, PRs or comments in azahar-emu/azahar: its `AI-POLICY.md` forbids agent-made ones. The `upstream` remote's push URL is disabled on purpose; leave it that way. Use `gh` only with `-R iannitram/Azahar-Universal`.
+
+## When to sync
+
+- When `git rev-list --count origin/master..upstream/master` (after a fetch) is not 0. The daily fork sync checks this.
+- Before starting work that touches files upstream is changing, so the conflict is resolved once, in the sync PR.
+- Not while another `sync/<date>` PR is open: finish or close that one first.
+
+## Steps
+
+One-time setup in a clone that lacks the remote:
+
+```sh
+git remote add upstream https://github.com/azahar-emu/azahar.git
+git remote set-url --push upstream DISABLED-never-push-upstream
+```
+
+Each sync (date is the day the branch is cut, `YYYY-MM-DD`):
+
+```sh
+git fetch origin
+git fetch upstream
+git rev-list --count origin/master..upstream/master     # 0: nothing to sync, stop (no empty PR)
+git worktree add -b sync/<date> ../Azahar-Universal-wt/sync-<date> origin/master
+cd ../Azahar-Universal-wt/sync-<date>
+git merge --no-ff upstream/master                        # a merge commit, even if it could fast-forward
+# resolve conflicts (below), then
+git add <files> && git commit                            # keep git's "Merge remote-tracking branch 'upstream/master'" subject
+git submodule update --init --recursive --depth 1 -j 8   # upstream may have moved submodules
+git push -u origin sync/<date>
+```
+
+Never `git rebase`, `git cherry-pick`, `git merge --squash` or a squash-merge of the PR. Merge the PR with a merge commit, so `master` contains upstream's commits as they are.
+
+The PR: base `master`, title `upstream-sync: merge upstream Azahar <old>..<new>`. The body gives the upstream range (old and new `upstream/master` SHAs and `git rev-list --count <old>..<new>`), every conflict with how it was resolved, what was tested, and any SDK, NDK or CMake version upstream now requires.
+
+## Resolving conflicts
+
+The rule: **upstream's side wins, except on the fork-owned lines and files below.**
+
+- On a fork-owned line, keep ours. If upstream changed the same line (say a new `applicationId` comment or a renamed property), keep our value and carry over upstream's surrounding change.
+- Where our change and upstream's fix the same thing, keep upstream's and drop ours. Say so in the PR body, and close any fork issue the upstream fix makes moot.
+- Anything else: take upstream's (`git checkout --theirs <file>` for a whole file, or edit the hunk).
+- If upstream moves or rewrites code a fork-owned hunk sits in, re-apply the fork's hunk to upstream's new code rather than keeping the old code. Every fork-owned hunk carries a comment naming its issue; find them with `git grep -n "Azahar-Universal\|fork-owned\|save-relay"`.
+- Upstream deleting a file we still need is a conflict to stop on: describe it in the PR and ask the owner.
+
+List every conflicted file (`git diff --name-only --diff-filter=U` before committing) in the PR body.
+
+## Fork-owned lines and files
+
+Items marked "once #N lands" are not on `master` yet. Drop the mark when the PR merges.
+
+**App identity (#15)**, once #18 lands:
+- `src/android/app/build.gradle.kts`: the two `applicationId` lines, `defaultConfig` (`io.github.iannitram.azahar_universal`) and the `googlePlay` flavour (`io.github.iannitram.azahar_universal.googleplay`), with their comments.
+- `src/android/app/src/main/res/values/strings.xml`: `app_name` (`Azahar Universal`) and its comment. Upstream's other strings, translations included, are upstream's.
+
+**CI (#8)**, once #20 lands:
+- `.github/workflows/android-fork.yml`: the fork's own Android build. Fork-only file; upstream never touches it.
+- `.github/workflows/stale.yml`: the guard line `if: ${{ github.repository == 'azahar-emu/azahar' }}` on the `stale-issues` job. The rest of the file is upstream's.
+
+**save-relay wiring (#2)**, once #19 lands:
+- `src/android/app/save-relay.properties` (the pin) and `docs/save-relay.md`. Fork-only files.
+- `src/android/app/src/main/jni/save_relay/CMakeLists.txt` (fork-only) and the `if (SAVE_RELAY_DIR) add_subdirectory(save_relay)` block at the end of `src/android/app/src/main/jni/CMakeLists.txt`.
+- `src/android/app/build.gradle.kts`: the save-relay block. That is the imports, the `saveRelay*` values at the top, the `-DSAVE_RELAY_*` CMake arguments, `testInstrumentationRunner` and `buildConfigField("String", "SAVE_RELAY_VERSION", ...)`, the save-relay `sourceSets` entries, the `dependencies` lines (the `.aar` and `androidTestImplementation`), and the download, verify and cargo tasks.
+- Licences: the `license_save_relay*` strings in `src/android/app/src/main/res/values/licenses.xml` and the save-relay `License(...)` entry in `src/android/app/src/main/java/org/citra/citra_emu/fragments/LicensesFragment.kt`.
+- `src/android/app/proguard-rules.pro`: `-keep class org.saverelay.** { *; }`.
+- `src/android/app/src/androidTest/saveRelay/` (the smoke test). Fork-only.
+
+**Save mapping (#3, #16)**, once #14, #22 and #23 land:
+- `src/android/app/src/main/java/org/citra/citra_emu/saverelay/` (the whole package: `AzaharLayout.kt`, `SaveSet.kt`, `DocumentsSaveFs.kt`) and its tests in `src/android/app/src/test/java/org/citra/citra_emu/saverelay/`. Fork-only. If upstream renames the `org.citra.citra_emu` package, move these with it.
+- `src/android/app/build.gradle.kts`: `testImplementation("junit:junit:4.13.2")`, unless upstream adds the same dependency.
+
+**Sync hooks (#4)**, once its PR lands: the launch and close hooks in `EmulationActivity.kt` and the start and stop path in `NativeLibrary.kt`. That PR adds its exact hunks to this list.
+
+**Fork docs**, once #1 and #13 land:
+- `README.md`: the fork notice at the top (the quoted block above the Azahar logo). The rest of the README is upstream's.
+- `AGENTS.md`, `CLAUDE.md`, `CHANGELOG.md`, `PIPELINE.md`, `PEERS.md`, `GLOSSARY.md`, `ROADMAP.md`, `SPEC.md` and `docs/`. Fork-only files.
+
+Keep this list current: a PR that adds a fork-owned hunk to an upstream file adds it here in the same PR.
+
+## Upstream's own workflows
+
+Upstream's workflows in `.github/workflows/` (`build.yml`, `format.yml`, `libretro.yml`, `license-header.yml`, `transifex.yml`, the `first_time_contributor_*` files, `stale.yml` and `ci-merge.js`) stay as upstream has them. Never edit or delete them to make the fork's CI pass; the only fork change to any of them is the `stale.yml` guard line above. The fork's checks live in `android-fork.yml`.
+
+## What to test in a sync PR
+
+Run on the merge commit, before asking for review:
+
+1. **Android build and unit tests**, from `src/android`:
+   ```sh
+   ./gradlew assembleVanillaDebug testVanillaDebugUnitTest
+   ```
+   This covers the save-map tests (`AzaharLayoutTest`, `SaveMapTest`, `ExtdataMapTest`) and the sync hooks' tests (#4) once they exist. The sync hooks' tests must run and pass in the sync PR. If upstream raised `compileSdk`, the NDK or the CMake version, install it with `sdkmanager` and say so in the PR body.
+2. **CI**: `android-fork.yml` (once #20 lands) must be green on the PR. Upstream's own workflows may run or skip; their result on the fork is not a gate.
+3. **save-relay**, once #19 lands: a build with `saveRelayDir` set, and the smoke test (`./gradlew connectedVanillaDebugAndroidTest`) on an arm64 device when upstream touched `build.gradle.kts`, the JNI CMake or `proguard-rules.pro`.
+4. **A device boot**, when upstream changed `EmulationActivity.kt`, `NativeLibrary.kt` or the emulation start and stop path, or whenever the hooks' hunks conflicted: install the APK and start and close a game. Launch must pull, close must push, and the open-elsewhere mark must be set and cleared. Use only the owner's own local dump for this and commit nothing from it (no game data, M14).
+5. **Identity**: the built APK's package is `io.github.iannitram.azahar_universal` and its label is "Azahar Universal" (`aapt2 dump badging`), so it still installs beside the official Azahar app.
+
+After the PR merges, `git rev-list --count origin/master..upstream/master` must be 0.
+
+## Automation (optional)
+
+A scheduled workflow could fetch upstream and open the `sync/<date>` PR itself when `master` is behind. It is not set up; the daily fork sync covers this. If one is added, it must only fetch from upstream, push to `origin`, and leave conflict resolution and the checks above to a person or agent.

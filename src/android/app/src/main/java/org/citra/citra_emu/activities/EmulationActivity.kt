@@ -44,6 +44,7 @@ import org.citra.citra_emu.features.settings.utils.SettingsFile
 import org.citra.citra_emu.fragments.EmulationFragment
 import org.citra.citra_emu.fragments.MessageDialogFragment
 import org.citra.citra_emu.model.Game
+import org.citra.citra_emu.saverelay.SaveSync
 import org.citra.citra_emu.ui.main.MainActivity
 import org.citra.citra_emu.utils.BuildUtil
 import org.citra.citra_emu.utils.CitraDirectoryUtils
@@ -161,6 +162,7 @@ class EmulationActivity : AppCompatActivity() {
         )
 
         EmulationLifecycleUtil.addShutdownHook(onShutdown)
+        SaveSync.attach(this)
 
         isEmulationRunning = true
         instance = this
@@ -308,7 +310,10 @@ class EmulationActivity : AppCompatActivity() {
             CitraSettings.activeSettings.changeToGlobalContext()
             processGame = null
             NativeLibrary.stopEmulation()
+            // Azahar-Universal: the game's final push, waited for a few seconds at most (#4)
+            SaveSync.awaitQuit()
         }
+        SaveSync.detach(this)
 
         super.onDestroy()
     }

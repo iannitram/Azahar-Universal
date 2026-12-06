@@ -1,0 +1,431 @@
+// Copyright 2026 Citra Emulator Project / Azahar Emulator Project
+// Licensed under GPLv3 or any later version
+// Refer to the LICENSE.txt file included.
+// Azahar-Universal: save-relay save sync (#4).
+//
+// Synthetic files, an invented title id and invented devices only: no real save, extdata, game
+// file or key (M14).
+
+package org.citra.citra_emu.saverelay
+
+import java.io.File
+import java.io.OutputStream
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+class SyncEngineTest {
+    @get:Rule
+    val tmp = TemporaryFolder()
+
+    private val user by lazy { tmp.newFolder("user") }
+    private val work by lazy { tmp.newFolder("work") }
+    private val fs by lazy { FileSaveFs(user) }
+
+    private val id = "0004000000f0e100"
+    private val extId = 0xf0e1L
+    private val title = SyncTitle(id, "Example Game", listOf(extId))
+    private val data = AzaharLayout.dataDir(id)
+    private val save = AzaharLayout.saveDir(id)
+    private val ext = "${AzaharLayout.EXTDATA_ROOT}/0000F0E1"
+
+    private val consoleSave = "console progress".toByteArray()
+    private val consoleExt = "console extdata".toByteArray()
+    private val freshSave = "fresh empty save".toByteArray()
+
+    private val service = FakeService()
+    private val relay = FakeRelay(service)
+    private val engine by lazy { SyncEngine(relay, fs, work) }
+
+    private fun put(rel: String, bytes: ByteArray) {
+        File(user, rel).also {
+            it.parentFile!!.mkdirs()
+            it.writeBytes(bytes)
+        }
+    }
+
+    private fun read(rel: String) = File(user, rel).readBytes()
+
+    /** Azahar after one boot: the save's metadata, a fresh save and the extdata folder. */
+    private fun bootedOnce(saveBytes: ByteArray = freshSave) {
+        put("$data/${AzaharLayout.METADATA_FILE}", ByteArray(16) { it.toByte() })
+        put("$save/main", saveBytes)
+        put("$ext/metadata", ByteArray(16) { (it + 1).toByte() })
+        put("$ext/icon", ByteArray(8) { 3 })
+    }
+
+    private fun consoleHasPushed() = service.pushFrom(
+        "console",
+        mapOf("savedata/main" to consoleSave, "extdata/0000f0e1/a.dat" to consoleExt)
+    )
+
+    @Test
+    fun aSyntheticSaveRoundTripsFromLaunchToClose() {
+        consoleHasPushed()
+        bootedOnce()
+        val ui = FakePrompter()
+
+        val launch = engine.launch(title, ui)
+
+        assertTrue(launch.boot)
+        assertTrue(launch.pushAtQuit)
+        assertEquals("first_sync", launch.outcome)
+        assertArrayEquals(consoleSave, read("$save/main"))
+        assertArrayEquals(consoleExt, read("$ext/user/a.dat"))
+        // The fresh save this device made is kept as a backup, not pushed over the console's.
+        assertArrayEquals(freshSave, service.backups.last().files["savedata/main"])
+        assertEquals("tablet", service.mark)
+        assertEquals(listOf("pull", "pull:keep-server"), relay.calls)
+        assertTrue(ui.notices.single().contains("kept as a backup"))
+
+        val played = "tablet progress".toByteArray()
+        put("$save/main", played)
+        val quit = engine.quit(title)
+
+        assertTrue(quit.done)
+        assertEquals("pushed", quit.outcome)
+        assertArrayEquals(played, service.current!!.files["savedata/main"])
+        assertArrayEquals(consoleExt, service.current!!.files["extdata/0000f0e1/a.dat"])
+        assertEquals("tablet", service.current!!.device)
+        assertNull(service.mark)
+        assertFalse(engine.pushWaiting(title))
+    }
+
+    @Test
+    fun withoutSignInTheHooksDoNothing() {
+        bootedOnce()
+        relay.failWith = "not_set_up"
+        val ui = FakePrompter()
+
+        val launch = engine.launch(title, ui)
+
+        assertTrue(launch.boot)
+        assertFalse(launch.pushAtQuit)
+        assertTrue(ui.notices.isEmpty())
+        assertArrayEquals(freshSave, read("$save/main"))
+    }
+
+    @Test
+    fun theMarkIsSetAtLaunchKeptByACheckpointAndClearedOnlyAtQuit() {
+        consoleHasPushed()
+        bootedOnce()
+        engine.launch(title, FakePrompter())
+        assertEquals("tablet", service.mark)
+
+        put("$save/main", "before the app switch".toByteArray())
+        val checkpoint = engine.checkpoint(title)
+        assertTrue(checkpoint.done)
+        assertEquals("tablet", service.mark)
+        assertArrayEquals(
+            "before the app switch".toByteArray(),
+            service.current!!.files["savedata/main"]
+        )
+
+        engine.quit(title)
+        assertNull(service.mark)
+    }
+
+    @Test
+    fun aForceQuitLeavesTheMarkForTheNextStartToClear() {
+        consoleHasPushed()
+        bootedOnce()
+        engine.launch(title, FakePrompter())
+        // Killed while playing: no quit runs, the mark stays up.
+        put("$save/main", "unsaved to the service".toByteArray())
+        assertEquals("tablet", service.mark)
+
+        val ui = FakePrompter()
+        val next = SyncEngine(relay, fs, work).launch(title, ui)
+
+        assertTrue(next.boot)
+        assertEquals(0, ui.heldAsked)
+        assertEquals("pushed", next.outcome)
+        assertArrayEquals(
+            "unsaved to the service".toByteArray(),
+            service.current!!.files["savedata/main"]
+        )
+        assertEquals("tablet", service.mark)
+    }
+
+    @Test
+    fun aQuitPushThatDoesNotFinishIsPushedFirstAtTheNextStart() {
+        consoleHasPushed()
+        bootedOnce()
+        engine.launch(title, FakePrompter())
+        put("$save/main", "played offline at the end".toByteArray())
+        service.reachable = false
+
+        val quit = engine.quit(title)
+        assertFalse(quit.done)
+        assertEquals("deferred", quit.outcome)
+        assertTrue(engine.pushWaiting(title))
+
+        service.reachable = true
+        relay.calls.clear()
+        engine.launch(title, FakePrompter())
+
+        assertEquals(listOf("push", "pull"), relay.calls)
+        assertArrayEquals(
+            "played offline at the end".toByteArray(),
+            service.current!!.files["savedata/main"]
+        )
+        assertFalse(engine.pushWaiting(title))
+    }
+
+    @Test
+    fun offlineTheGameStartsOnTheLocalSaveWithANotice() {
+        consoleHasPushed()
+        bootedOnce()
+        service.reachable = false
+        val ui = FakePrompter()
+
+        val launch = engine.launch(title, ui)
+
+        assertTrue(launch.boot)
+        assertEquals("offline", launch.outcome)
+        assertArrayEquals(freshSave, read("$save/main"))
+        assertTrue(ui.notices.single().startsWith("No connection"))
+    }
+
+    @Test
+    fun aKillDuringThePullLeavesThePreviousSaveIntact() {
+        service.pushFrom(
+            "console",
+            mapOf("savedata/a" to "new a".toByteArray(), "savedata/b" to "new b".toByteArray())
+        )
+        bootedOnce()
+        relay.cutPullAfter = 1
+        val ui = FakePrompter()
+
+        val launch = engine.launch(title, ui)
+
+        assertTrue(launch.boot)
+        assertArrayEquals(freshSave, read("$save/main"))
+        assertFalse(File(user, "$save/a").exists())
+        assertTrue(ui.notices.single().startsWith("Couldn't sync"))
+    }
+
+    @Test
+    fun aKillWhileWritingThePulledSaveLeavesThePreviousSaveIntact() {
+        consoleHasPushed()
+        bootedOnce()
+        // The user folder dies at the first file the pull writes into it.
+        val dying = object : SaveFs by fs {
+            override fun openOutput(path: String): OutputStream = if (path.contains(
+                    SaveMap.STAGING_SUFFIX
+                )
+            ) {
+                throw IllegalStateException("killed")
+            } else {
+                fs.openOutput(path)
+            }
+        }
+        val ui = FakePrompter()
+
+        val launch = SyncEngine(relay, dying, work).launch(title, ui)
+
+        assertTrue(launch.boot)
+        assertArrayEquals(freshSave, read("$save/main"))
+        assertFalse(File(user, "$ext/user/a.dat").exists())
+        assertTrue(ui.notices.single().contains("unchanged"))
+        // Nothing half-staged is left behind for the game to trip over.
+        assertFalse(
+            File(user, "$data/${AzaharLayout.SAVE_ARCHIVE}${SaveMap.STAGING_SUFFIX}").exists()
+        )
+    }
+
+    @Test
+    fun aGameNeverStartedHereIsNotPulledAndThePersonIsToldToStartItOnce() {
+        consoleHasPushed()
+        val ui = FakePrompter()
+
+        val launch = engine.launch(title, ui)
+
+        assertTrue(launch.boot)
+        assertEquals("not_started_yet", launch.outcome)
+        assertEquals(listOf("status"), relay.calls)
+        assertTrue(ui.notices.single().contains("Start it once"))
+
+        // The first boot made a fresh save; its quit push meets the console's save and stops.
+        bootedOnce()
+        val quit = engine.quit(title)
+        assertEquals("conflict", quit.outcome)
+        assertArrayEquals(consoleSave, service.current!!.files["savedata/main"])
+        assertTrue(engine.pushWaiting(title))
+
+        // The next start: the first-sync rule loads the console's save.
+        val next = engine.launch(title, FakePrompter())
+        assertEquals("first_sync", next.outcome)
+        assertArrayEquals(consoleSave, read("$save/main"))
+        assertFalse(engine.pushWaiting(title))
+    }
+
+    @Test
+    fun aGameNeverStartedHereWithNothingOnTheServiceSaysNothing() {
+        val ui = FakePrompter()
+        engine.launch(title, ui)
+        assertTrue(ui.notices.isEmpty())
+
+        bootedOnce()
+        assertEquals("pushed", engine.quit(title).outcome)
+        assertArrayEquals(freshSave, service.current!!.files["savedata/main"])
+    }
+
+    @Test
+    fun heldAsksAndChecksAgain() {
+        consoleHasPushed()
+        bootedOnce()
+        service.mark = "console"
+        val ui = FakePrompter(held = mutableListOf(HeldChoice.CHECK_AGAIN, HeldChoice.CHECK_AGAIN))
+        ui.onHeld = { if (ui.heldAsked == 2) service.mark = null }
+
+        val launch = engine.launch(title, ui)
+
+        assertEquals(2, ui.heldAsked)
+        assertTrue(launch.boot)
+        assertEquals("first_sync", launch.outcome)
+        assertEquals("tablet", service.mark)
+    }
+
+    @Test
+    fun heldCancelDoesNotStartTheGameOrPush() {
+        consoleHasPushed()
+        bootedOnce()
+        service.mark = "console"
+
+        val launch = engine.launch(title, FakePrompter(held = mutableListOf(HeldChoice.CANCEL)))
+
+        assertFalse(launch.boot)
+        assertFalse(launch.pushAtQuit)
+        assertEquals("console", service.mark)
+        assertArrayEquals(freshSave, read("$save/main"))
+    }
+
+    @Test
+    fun aLaterConflictIsAskedAndTheOtherCopyKept() {
+        consoleHasPushed()
+        bootedOnce()
+        engine.launch(title, FakePrompter())
+        put("$save/main", "tablet change".toByteArray())
+        engine.quit(title)
+        // Both change before the next sync.
+        service.pushFrom("console", mapOf("savedata/main" to "console change".toByteArray()))
+        put("$save/main", "tablet change 2".toByteArray())
+        val backupsBefore = service.backups.size
+        val ui = FakePrompter(conflict = mutableListOf(ConflictChoice.KEEP_LOCAL))
+
+        val launch = engine.launch(title, ui)
+
+        assertEquals(1, ui.conflictAsked)
+        assertEquals("pushed", launch.outcome)
+        assertArrayEquals("tablet change 2".toByteArray(), service.current!!.files["savedata/main"])
+        assertArrayEquals(
+            "console change".toByteArray(),
+            service.backups[backupsBefore].files["savedata/main"]
+        )
+    }
+
+    @Test
+    fun extdataWithNoFolderHereWaitsAndThePersonIsTold() {
+        consoleHasPushed()
+        put("$data/${AzaharLayout.METADATA_FILE}", ByteArray(16))
+        put("$save/main", freshSave)
+        val ui = FakePrompter()
+
+        engine.launch(title, ui)
+
+        assertArrayEquals(consoleSave, read("$save/main"))
+        assertTrue(ui.notices.any { it.contains("extra data") })
+        // The waiting extdata goes up with the next push, so nothing is dropped.
+        engine.quit(title)
+        assertArrayEquals(consoleExt, service.current!!.files["extdata/0000f0e1/a.dat"])
+
+        // Once the game has made the folder, the next start writes it.
+        put("$ext/metadata", ByteArray(16))
+        engine.launch(title, FakePrompter())
+        assertArrayEquals(consoleExt, read("$ext/user/a.dat"))
+    }
+
+    @Test
+    fun answersParse() {
+        val held = RelayAnswer.parse(
+            """{"ok":true,"command":"pull","data":{"action":"held","held":{"device":"console","since":"t"},"server":null,"local":null}}"""
+        )
+        assertEquals("held", held.action)
+        assertEquals("console", held.heldDevice)
+        assertFalse(held.synced)
+
+        val conflict = RelayAnswer.parse(
+            """{"ok":true,"command":"pull","data":{"action":"conflict","server":{"device":"console","time":"a","revision":3},"local":{"device":"tablet","time":"b","revision":null}}}"""
+        )
+        assertEquals(3L, conflict.server!!.revision)
+        assertNull(conflict.local!!.revision)
+
+        val reauth = RelayAnswer.parse(
+            """{"ok":false,"command":"pull","error":{"code":"auth_failed","message":"m","class":"reauth_needed"}}"""
+        )
+        assertTrue(reauth.needsSignIn)
+        assertTrue(RelayAnswer.parse("""{"ok":false,"error":{"code":"not_set_up"}}""").notSetUp)
+        assertEquals("unreadable", RelayAnswer.parse("").errorCode)
+        assertEquals("unreadable", RelayAnswer.parse("not json").errorCode)
+    }
+
+    @Test
+    fun extdataIdsComeFromTheExheader() {
+        fun info(extended: Long, plain: Long, vararg ids: Long) =
+            longArrayOf(extended, plain) + LongArray(6) { ids.getOrElse(it) { 0L } }
+
+        // No readable exheader: the id the title id gives.
+        assertEquals(listOf(extId), ExtdataIds.choose(id, null))
+        // Plain access: the one id, whatever the title id says.
+        assertEquals(listOf(0x1234L), ExtdataIds.choose(id, info(0, 0x1234)))
+        assertEquals(emptyList<Long>(), ExtdataIds.choose(id, info(0, 0)))
+        // Extended access: every non-zero id, not only the first.
+        assertEquals(
+            listOf(0xf0e1L, 0x00abcL, 0x00defL),
+            ExtdataIds.choose(id, info(1, 0x123, 0, 0xf0e1, 0, 0x00abc, 0xf0e1, 0x00def))
+        )
+        // Shared extdata and ids over 32 bits never.
+        assertEquals(emptyList<Long>(), ExtdataIds.choose(id, info(0, 0xF000000BL)))
+        assertEquals(emptyList<Long>(), ExtdataIds.choose(id, info(0, 0x1_0000_1234L)))
+    }
+
+    @Test
+    fun aTitleWithTwoExtdataIdsSyncsBothFolders() {
+        val other = 0x00abcL
+        val two = title.copy(extdataIds = listOf(extId, other))
+        service.pushFrom(
+            "console",
+            mapOf(
+                "savedata/main" to consoleSave,
+                "extdata/0000f0e1/a.dat" to consoleExt,
+                "extdata/00000abc/b.dat" to "second".toByteArray()
+            )
+        )
+        bootedOnce()
+
+        engine.launch(two, FakePrompter())
+
+        assertArrayEquals(consoleExt, read("$ext/user/a.dat"))
+        // The second id has no folder yet: it waits beside the save.
+        assertEquals(listOf(other), SaveMap.pendingIds(fs, id))
+        val local = SaveMap.localSave(fs, id, two.extdataIds) as LocalSave.Present
+        assertEquals(
+            listOf("extdata/00000abc/b.dat", "extdata/0000f0e1/a.dat", "savedata/main"),
+            local.saveSet.files.map { it.path }
+        )
+
+        put("${AzaharLayout.EXTDATA_ROOT}/00000ABC/metadata", ByteArray(16))
+        assertTrue(SaveMap.retryPendingExtdata(fs, id, two.extdataIds))
+        assertArrayEquals(
+            "second".toByteArray(),
+            read("${AzaharLayout.EXTDATA_ROOT}/00000ABC/user/b.dat")
+        )
+        assertTrue(SaveMap.pendingIds(fs, id).isEmpty())
+    }
+}

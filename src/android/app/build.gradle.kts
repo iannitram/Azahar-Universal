@@ -273,6 +273,8 @@ android {
                 java.srcDir(File(saveRelayLocalDir, "bindings/android/src/main/kotlin"))
             }
             if (saveRelayMode != "off") {
+                // The sync hooks' link to the wrapper (SaveRelayLink), only with save-relay.
+                java.srcDir("src/saveRelay/java")
                 // Its LICENSE and NOTICE, as assets/licenses/save-relay/.
                 assets.srcDir(File(saveRelayBuildDir, "assets"))
             }

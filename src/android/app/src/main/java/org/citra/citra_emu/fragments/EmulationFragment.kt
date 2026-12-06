@@ -72,6 +72,7 @@ import org.citra.citra_emu.features.settings.model.IntSetting
 import org.citra.citra_emu.features.settings.ui.SettingsActivity
 import org.citra.citra_emu.features.settings.utils.SettingsFile
 import org.citra.citra_emu.model.Game
+import org.citra.citra_emu.saverelay.SaveSync
 import org.citra.citra_emu.utils.DirectoryInitialization
 import org.citra.citra_emu.utils.DirectoryInitialization.DirectoryInitializationState
 import org.citra.citra_emu.utils.EmulationLifecycleUtil
@@ -159,7 +160,8 @@ class EmulationFragment :
 
         // So this fragment doesn't restart on configuration changes; i.e. rotation.
         retainInstance = true
-        emulationState = EmulationState(launchPath)
+        // Azahar-Universal: save sync pulls before the boot and pushes after the stop (#4)
+        emulationState = EmulationState(launchPath, SaveSync.open(game))
         screenAdjustmentUtil =
             ScreenAdjustmentUtil(
                 requireContext(),
@@ -1669,7 +1671,10 @@ class EmulationFragment :
         ViewCompat.setOnApplyWindowInsetsListener(binding.inGameMenu, applyCutoutInsets)
     }
 
-    private class EmulationState(private val gamePath: String) {
+    private class EmulationState(
+        private val gamePath: String,
+        private val sync: SaveSync.Session? = null
+    ) {
         private var state: State
         private var surface: Surface? = null
 
@@ -1699,6 +1704,7 @@ class EmulationFragment :
                 Log.debug("[EmulationFragment] Stopping emulation.")
             }
             state = State.STOPPED
+            sync?.cancel()
             NativeLibrary.stopEmulation()
             EmulationActivity.processGame = null
         }
@@ -1787,7 +1793,8 @@ class EmulationFragment :
                     TurboHelper.setTurboEnabled(false, false)
                     Thread({
                         Log.debug("[EmulationFragment] Starting emulation thread.")
-                        NativeLibrary.run(gamePath)
+                        if (sync?.beforeBoot() != false) NativeLibrary.run(gamePath)
+                        sync?.gameEnded()
                     }, "NativeEmulation").start()
                 }
 

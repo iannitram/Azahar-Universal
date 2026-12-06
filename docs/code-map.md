@@ -27,11 +27,13 @@ Drafted at Spec, 2026-12-05, against upstream `104e0d17c`. Nothing of the delta 
 | Module | Owns | Status |
 |---|---|---|
 | `org.citra.citra_emu.saverelay` (new package under `src/android/app/src/main/java/org/citra/citra_emu/saverelay/`) | everything sync: the parts below | planned |
-| `saverelay/SaveRelayLink.kt` | the one place that calls save-relay's Kotlin wrapper (`org.saverelay.SaveRelay`) and implements its `SaveRelayHost` (HTTP through `HttpURLConnection` with save-relay's Android rules, credentials in app-private storage, folders) | planned (#2) |
+| `src/saveRelay/java/.../saverelay/SaveRelayLink.kt` (source set compiled only when save-relay is linked) | the one place that calls save-relay's Kotlin wrapper: one `org.saverelay.SaveRelay` per process with save-relay's own `HttpUrlConnectionHost` and `FileCredentialStore`, folders from `SaveSyncPaths`; `SaveSync` finds it by name, so builds without save-relay stay upstream's | present (#4) |
 | `saverelay/AzaharLayout.kt` | title id to save folder and relay game `3ds-<title id>`; lists a title's save files (never its `00000001.metadata`); the `SaveFs` interface; refuses bad ids and path escapes; a title's extdata folder (`extdata/00000000/<ID>/`, id from the title id unless the caller knows the exheader's), shared extdata ids refused (M13, #16). Adapted from Tandem (GPL-3.0, `PEERS.md`) | present (#14, #3, #16) |
 | `saverelay/SaveSet.kt` | `SaveMap`: a title's save folder and extdata as save-relay's save set (`savedata/<file>`, `extdata/<id>/<file>` from `user/`, SHA-256 per file, sorted by UTF-8 path bytes), the relay game's manifest, and a pulled save written whole: staged, checked against its hashes, swapped in; the tablet's `00000001.metadata` and the extdata's `metadata`, `icon` and `boss/` kept, and the pull refused when the metadata is missing (extdata with no folder at all waits beside the save and is written by a later sync); a commit mark so a cut-short pull is finished or undone | present (#3, #16); called by the sync hooks (#4) |
 | `saverelay/DocumentsSaveFs.kt` | `SaveFs` over the user folder's Storage Access Framework tree, asking the documents provider directly (not `DocumentsTree`, which refuses `sdmc/` paths in the vanilla build and caches listings) | present (#3) |
-| `saverelay/SyncHooks.kt` | pull before start, push after quit, mark at launch, checkpoint on background, stale-mark clear at next start; registered through `EmulationLifecycleUtil` and the activity lifecycle | planned (#4, #12) |
+| `saverelay/SyncEngine.kt` | the hooks' decisions, plain Kotlin: stage the title's save set into `files/save-sync/<title id>/saves/`, pull before boot (push first when a quit push was left waiting), first sync prefers the service's copy (local to backups), later conflicts asked, held asked (Check again, Play anyway, Cancel), offline and failures start on the local save with a notice, the pulled set written back through `SaveMap.writeSave`; the quit push with its push-waiting flag; `checkpoint` for #12 | present (#4) |
+| `saverelay/SaveSync.kt` | the Android side: `SaveSyncPaths`, inert unless linked and signed in, one worker thread for every sync, a `Session` per launch, dialogs and the syncing line on the emulation screen, the bounded (3 s) wait in `EmulationActivity.onDestroy` | present (#4); background checkpoint planned (#12) |
+| `saverelay/RelayClient.kt`, `saverelay/ExtdataIds.kt`, `jni/save_sync.cpp` | the save-relay calls the hooks make and their answer envelope; every extdata id the exheader names (`ExheaderReader` over JNI into `NCCHContainer`) | present (#4) |
 | `saverelay/Conflict.kt` | newest wins, the loser kept as a backup; backup list and restore | planned (#6) |
 | `features/settings/` Save sync section, `fragments/SaveSyncFragment.kt`, `res/` strings and layouts | sign-in, sign-out, the service and account shown | planned (#5) |
 | `src/android/app/src/test/java/org/citra/citra_emu/saverelay/` | JVM unit tests on a synthetic Azahar tree (invented title ids) and the service fakes | planned (#3, #4, #6) |
@@ -61,10 +63,13 @@ Azahar-Universal APK (GPL-3.0)
 
 ```
 game list tap -> EmulationActivity.onCreate
-   -> SyncHooks.beforeStart(titleId): clear own stale mark, pull (Conflict decides), set mark
+   -> EmulationFragment's emulation thread: SaveSync.Session.beforeBoot -> SyncEngine.launch:
+      push first if flagged, pull (own stale mark is no hold), first sync keeps the service's copy, set mark
    -> NativeLibrary run ... game plays ...
-   app to background -> SyncHooks.checkpoint(titleId): push, keep mark            (#12)
-   menu Exit / EmulationLifecycleUtil.closeGame -> SyncHooks.afterStop(titleId): push, clear mark   (#4)
+   app to background -> SyncEngine.checkpoint: push, keep mark                     (#12, not wired yet)
+   NativeLibrary.run returns (menu Exit, game exit, activity finishing, game switch) ->
+      Session.gameEnded: flag push-waiting, SyncEngine.quit: push, clear mark (#4);
+      EmulationActivity.onDestroy (finishing) waits for it at most 3 s
    no network or failure at any step -> local save untouched, plain notice        (M6)
 ```
 

@@ -28,3 +28,6 @@
 -assumenosideeffects class android.util.Log {
     public static int v(...);
 }
+
+# save-relay: its JNI glue looks these up by name (methods of SaveRelayHost, SaveRelayResponse's fields)
+-keep class org.saverelay.** { *; }

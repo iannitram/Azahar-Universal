@@ -395,4 +395,54 @@ ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
     </string>
+    <string name="license_save_relay" translatable="false">save-relay</string>
+    <string name="license_save_relay_description" translatable="false">Shares game saves between devices through Nextcloud, Google Drive or Dropbox</string>
+    <string name="license_save_relay_link" translatable="false">https://github.com/iannitram/save-relay</string>
+    <string name="license_save_relay_copyright" translatable="false">Copyright © 2026 iannitram</string>
+    <string name="license_save_relay_text" translatable="false">
+MIT License\n\n
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:\n\n
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.\n\n
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.\n\n
+
+NOTICE\n\n
+
+save-relay\n
+Includes ideas and code from other projects, used under their licences.\n\n
+Ludusavi (https://github.com/mtkennerly/ludusavi), MIT licence\n
+Copyright (c) 2020 Matthew T. Kennerly (mtkennerly)\n
+Used in src/ludusavi.rs: the mapping of a literal `C:` path to the Wine\n
+prefix\'s `drive_c` (src/scan.rs at commit c4c2ca9943e841a7c052a59e9757535e77e80e0a).\n
+The full licence text is kept in the header of that function\'s source file.\n\n
+craft-atomic, from craft-libs (https://github.com/iannitram/craft-libs), pinned at\n
+commit 72ae8f3640bc605f489a5eb46bcc0f4aa9dc649c. Licence: MIT OR Apache-2.0.\n
+Used by src/local.rs for crash-safe writes of config and state files.\n\n
+ACNH-Universal (https://github.com/iannitram/ACNH-Universal), MIT licence\n
+Copyright (c) 2026 BelmanteGu (SuperMarioWonderRecomp)\n
+Copyright (c) 2026 ACNHRecomp contributors\n
+Used in bindings/android/src/main/kotlin/org/saverelay/HttpUrlConnectionHost.kt:\n
+the HttpURLConnection host, ported from android/java/io/github/acnhrecomp/Relay.java\n
+(#347).\n\n
+Used in bindings/android/src/main/kotlin/org/saverelay/LoopbackSignIn.kt: the\n
+loopback sign-in server, its foreground wait and retries, ported from\n
+android/java/io/github/acnhrecomp/DropboxAuth.java (#346).\n\n
+Used in src/dropbox/upload.rs: the Dropbox upload session and content hash,\n
+ported from crates/core/src/relay/cloud_stream.rs at commit\n
+398266b50832eeed077a14756e1aa2743080a176.
+    </string>
 </resources>

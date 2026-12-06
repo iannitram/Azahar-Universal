@@ -1,0 +1,54 @@
+# save-relay in the Android app
+
+[save-relay](https://github.com/iannitram/save-relay) (MIT) shares game saves between devices through Nextcloud, Google Drive or Dropbox. The Android app links it for save sync. save-relay is MIT and may be linked into this GPL-3.0 app; the combined app stays GPL-3.0.
+
+## What is linked
+
+- **`libsave_relay.so`** (arm64-v8a only): save-relay's JNI glue (`save_relay_jni.c`) linked with its Rust core and C interface (built `--no-default-features --features ffi`). The x86_64 build of the app has no save-relay.
+- **The Kotlin wrapper** `org.saverelay` (`SaveRelay`, `SaveRelayHost`, `HttpUrlConnectionHost`, `FileCredentialStore`, `LoopbackSignIn`). Nothing of save-relay is copied into this repository.
+- **Its licence and NOTICE**: in the app's Licenses screen (`res/values/licenses.xml`, `license_save_relay_*`) and as `assets/licenses/save-relay/LICENSE` and `NOTICE` in the APK, copied at build time from the checkout or the `.aar` that was linked.
+- **`BuildConfig.SAVE_RELAY_VERSION`**: the linked version, empty when the build has none.
+
+The sync hooks (#4, `saverelay/SaveSync.kt`) call it through `SaveRelayLink`, a source set (`src/saveRelay/java`) compiled only when save-relay is linked; without it the hooks do nothing. R8 keeps `org.saverelay.**` because the JNI glue looks its methods up by name (`proguard-rules.pro`).
+
+Two allowances for save-relay's own code: ktlint skips `org/saverelay/` (its style is save-relay's), and in local mode `save_relay_jni.c` is compiled with `-Wno-error=incompatible-pointer-types`, because it passes `(void **)&env` to `AttachCurrentThread`, whose C prototype in the NDK takes `JNIEnv **` (harmless; to be fixed in save-relay).
+
+## Where it comes from
+
+`src/android/app/save-relay.properties` holds the pin (`version`, `url`, `sha256`) and is the only place they live. Gradle (`src/android/app/build.gradle.kts`) picks the first that applies:
+
+1. **A local checkout**, when the Gradle property `saveRelayDir` is set. Gradle runs cargo in it (`buildSaveRelayLocal`) with the NDK's clang as linker and C compiler; cargo's output goes to `src/android/app/build/save-relay/`, so the checkout itself is not changed. CMake (`src/android/app/src/main/jni/save_relay/CMakeLists.txt`) links the JNI glue with that static library into `libsave_relay.so`, apart from `libcitra-android.so`, and the wrapper's Kotlin is compiled from the checkout's `bindings/android/src/main/kotlin`.
+2. **The pinned release asset**, when `sha256` is set: `downloadSaveRelay` fetches `url` (the release's `save-relay-<version>-aarch64-linux-android.aar`) to `build/save-relay/`, and `verifySaveRelay` stops the build unless its SHA-256 is `sha256`. The verified `.aar` is then an ordinary dependency (`implementation(files(...))`, built by `verifySaveRelay`, so nothing reads it first): its `jni/arm64-v8a/libsave_relay.so` and `classes.jar` go into the APK as they are. No CMake and no JNI compile in this mode.
+3. **Neither**: the app builds without save-relay (Gradle prints `save-relay: not linked`). This is what upstream's CI and any build without the property get.
+
+`-PsaveRelay=off` skips save-relay whatever is set.
+
+## Build it locally today
+
+save-relay has no Android release asset yet (iannitram/save-relay#375), so `sha256` is empty and the local checkout is the only way. You need Rust with the `aarch64-linux-android` target (`rustup target add aarch64-linux-android`) and the NDK the app already uses.
+
+```sh
+git clone https://github.com/iannitram/save-relay ../save-relay   # any path
+cd src/android
+echo "saveRelayDir=/absolute/path/to/save-relay" >> local.properties   # or pass -PsaveRelayDir=...
+./gradlew assembleVanillaDebug
+```
+
+A relative `saveRelayDir` is taken from `src/android`. Check out the save-relay tag you mean to link (`git -C ../save-relay checkout v1.0.0-rc.3`); the version Gradle reports is the one in its `Cargo.toml`.
+
+The smoke test (`src/android/app/src/androidTest/saveRelay/`, compiled only when save-relay is linked, in either mode) loads the library on a connected arm64 device, initialises the wrapper with an offline host and checks its version and licence files:
+
+```sh
+./gradlew connectedVanillaDebugAndroidTest
+```
+
+## Bump the pinned version
+
+save-relay's release asset (#375; its `docs/android.md`, "The release asset") is `save-relay-<version>-aarch64-linux-android.aar`: `AndroidManifest.xml` (package `org.saverelay`, minSdk 29, `INTERNET`), `classes.jar` (the wrapper, without the Kotlin standard library, which the app has), `jni/arm64-v8a/libsave_relay.so` (the JNI glue already linked in), an empty `R.txt`, `LICENSE`, `NOTICE` and `sources/`. v1.0.0-rc.3 has none; the first release with it is the first one to pin.
+
+1. Set `version` and `url` in `src/android/app/save-relay.properties` to that release's `.aar` (`https://github.com/iannitram/save-relay/releases/download/v<version>/save-relay-<version>-aarch64-linux-android.aar`).
+2. Set `sha256` to the `.aar`'s line in the release's `SHA256SUMS`. Never take it from a file you did not check against the release.
+3. If the NOTICE changed, update `license_save_relay_text` in `res/values/licenses.xml` to match (the APK's `assets/licenses/save-relay/` copy comes from the `.aar` by itself).
+4. Build without `saveRelayDir` and run the smoke test on an arm64 device.
+
+To try a locally built `.aar` (save-relay's `scripts/android-aar.sh build`) the same way, point `url` at it with `file:///absolute/path/to.aar` and set `sha256` to its `sha256sum`; do not commit that.

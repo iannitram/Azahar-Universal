@@ -29,7 +29,7 @@ class AzaharLayoutTest {
     }
 
     @Test
-    fun paths_match_azahar() {
+    fun pathsMatchAzahar() {
         val dir = "$zeros/title/00040000/0017e100/data"
         assertEquals(dir, AzaharLayout.dataDir("000400000017E100"))
         assertEquals("$dir/00000001", AzaharLayout.saveDir("000400000017e100"))
@@ -42,11 +42,12 @@ class AzaharLayoutTest {
     }
 
     @Test
-    fun refuses_bad_title_ids() {
+    fun refusesBadTitleIds() {
         val bad = listOf(
             "../../x",
             "0004000000",
             "000400000017E10G",
+            "000400000017e100\n",
             "0004000e0017e100",
             "0004008c0017e100",
             ""
@@ -57,7 +58,7 @@ class AzaharLayoutTest {
     }
 
     @Test
-    fun lists_save_files_and_metadata() {
+    fun listsSaveFilesAndMetadata() {
         put("$zeros/title/00040000/0017e100/data/00000001/main")
         put("$zeros/title/00040000/0017e100/data/00000001/sub/x.bin")
         put("$zeros/title/00040000/0017e100/data/00000001.metadata", ByteArray(16))
@@ -71,7 +72,7 @@ class AzaharLayoutTest {
     }
 
     @Test
-    fun missing_or_empty_save_is_null_and_not_created() {
+    fun missingOrEmptySaveIsNullAndNotCreated() {
         assertNull(AzaharLayout.saveFolder(fs, "000400000017e300"))
         assertEquals(false, File(tmp.root, AzaharLayout.dataDir("000400000017e300")).exists())
         File(tmp.root, AzaharLayout.saveDir("000400000017e400")).mkdirs()
@@ -79,7 +80,7 @@ class AzaharLayoutTest {
     }
 
     @Test
-    fun only_the_zero_pair_counts() {
+    fun onlyTheZeroPairCounts() {
         val other = "sdmc/Nintendo 3DS/${"a".repeat(32)}/${"b".repeat(32)}"
         put("$other/title/00040000/00000001/data/00000001/a")
         put("$zeros/title/00040000/00000002/data/00000001/b")
@@ -87,13 +88,24 @@ class AzaharLayoutTest {
     }
 
     @Test
-    fun incoming_paths_are_checked() {
+    fun incomingPathsAreChecked() {
         AzaharLayout.requireSafeRelative("00000001/main")
         AzaharLayout.requireSafeRelative("00000001.metadata")
-        listOf("/abs", "00000001/../../x", "00000001/./a", "other/file", "..", "00000001\\a")
-            .forEach { bad ->
-                assertThrows(LayoutException::class.java) { AzaharLayout.requireSafeRelative(bad) }
-            }
+        listOf(
+            "",
+            "/abs",
+            "00000001",
+            "00000001/",
+            "00000001//a",
+            "00000001/../../x",
+            "00000001/./a",
+            "00000001/\u0000",
+            "other/file",
+            "..",
+            "00000001\\a"
+        ).forEach { bad ->
+            assertThrows(LayoutException::class.java) { AzaharLayout.requireSafeRelative(bad) }
+        }
     }
 }
 

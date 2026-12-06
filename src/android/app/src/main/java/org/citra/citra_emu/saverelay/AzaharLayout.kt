@@ -168,6 +168,9 @@ object AzaharLayout {
         return (low ushr 8).takeIf { isOwnExtdataId(it) }
     }
 
+    /** [defaultExtdataId] as a list: empty when the title id gives none. */
+    fun defaultExtdataIds(titleId: String): List<Long> = listOfNotNull(defaultExtdataId(titleId))
+
     private fun isOwnExtdataId(id: Long) = id in 1 until SHARED_EXTDATA_FIRST
 
     /** Refuses an id that is not a title's own SD extdata: 0, over 32 bits, or shared. */

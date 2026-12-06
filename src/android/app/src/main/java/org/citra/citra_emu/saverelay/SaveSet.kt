@@ -112,12 +112,15 @@ class ExtdataNotCreatedException(val titleId: String, val extdataId: Long) :
     )
 
 /**
- * What a pull did. When [extdataPendingId] is set the save was written but this device has no
- * extdata folder yet, so the pulled extdata is kept beside the save and written by
- * [SaveMap.retryPendingExtdata] once the game has made the folder.
+ * What a pull did. When [extdataPendingIds] is not empty the save was written but this device
+ * has no extdata folder yet for those ids, so their pulled extdata is kept beside the save and
+ * written by [SaveMap.retryPendingExtdata] once the game has made the folders.
  */
-data class PullResult(val titleId: String, val extdataPendingId: Long? = null) {
-    val extdataPending: Boolean get() = extdataPendingId != null
+data class PullResult(val titleId: String, val extdataPendingIds: List<Long> = emptyList()) {
+    /** The first pending id, or null when nothing waits. */
+    val extdataPendingId: Long? get() = extdataPendingIds.firstOrNull()
+
+    val extdataPending: Boolean get() = extdataPendingIds.isNotEmpty()
 
     /** A line for the person, naming the game as [gameName]; null when nothing is pending. */
     fun note(gameName: String): String? = if (extdataPending) {
@@ -161,8 +164,11 @@ object SaveMap {
     /** Written next to `00000001/` once every staged file is checked; [recover] then finishes. */
     const val COMMIT_NAME = "${AzaharLayout.SAVE_ARCHIVE}.save-relay-commit"
 
-    /** In the commit mark: the pending extdata is written, so [recover] deletes it. */
+    /** In the commit mark: the pending extdata is all written, so [recover] deletes it. */
     private const val DROP_PENDING = "drop-pending"
+
+    /** In the commit mark, one line per extdata id whose `user/` the write swaps. */
+    private const val MARK_EXTDATA = "extdata "
 
     /**
      * Next to `00000001/`: pulled extdata waiting for its folder, as `<id, 8 hex>/<file>`. It
@@ -203,31 +209,88 @@ object SaveMap {
         "$EXTDATA_PREFIX${AzaharLayout.extdataKey(extdataId)}/"
 
     /**
-     * The title's save and extdata as one save set. [extdataId] defaults to the one the title id
-     * gives ([AzaharLayout.defaultExtdataId]); null leaves extdata out. A missing or empty folder
+     * The title's save and extdata as one save set. [extdataIds] default to the one the title id
+     * gives ([AzaharLayout.defaultExtdataIds]); the sync hooks pass every id the game's exheader
+     * names. An empty list leaves extdata out, except pulled extdata still waiting for its folder
+     * ([PENDING_NAME]), which always counts, so a push never drops it. A missing or empty folder
      * is reported, never created; a title without extdata yields its save alone. Call [recover]
      * first if a pull may have been cut short.
      */
     fun localSave(
         fs: SaveFs,
         titleId: String,
-        extdataId: Long? = AzaharLayout.defaultExtdataId(titleId)
+        extdataIds: List<Long> = AzaharLayout.defaultExtdataIds(titleId)
     ): LocalSave {
         val id = AzaharLayout.normalizeTitleId(titleId)
         val save = AzaharLayout.saveDir(id)
-        val ext = extdataId?.let { AzaharLayout.extdataDir(fs, it) }
-        val pending = extdataId?.let { pendingDir(id, it) }?.takeIf { fs.isDirectory(it) }
-        if (!fs.isDirectory(save) && ext == null && pending == null) return LocalSave.NoFolder
-        val extSource = pending ?: ext?.let { "$it/${AzaharLayout.EXTDATA_USER}" }
+        val ids = (extdataIds.map { AzaharLayout.requireExtdataId(it) } + pendingIds(fs, id))
+            .distinct()
+        val sources = ids.mapNotNull { e -> extdataSource(fs, id, e)?.let { e to it } }
+        if (!fs.isDirectory(save) && sources.isEmpty()) return LocalSave.NoFolder
         val entries = scan(fs, save, SAVEDATA_PREFIX) +
-            (extSource?.let { scan(fs, it, extdataPrefix(extdataId!!)) } ?: emptyList())
+            sources.flatMap { (e, source) -> scan(fs, source.first, extdataPrefix(e)) }
         if (entries.isEmpty()) return LocalSave.Empty
+        val formatted = ids.isNotEmpty() && ids.all { e ->
+            AzaharLayout.extdataDir(fs, e)?.let { AzaharLayout.hasExtdataMetadata(fs, it) } == true
+        }
         return LocalSave.Present(
             SaveSet(entries.sortedWith(compareBy(pathOrder) { it.path })),
             AzaharLayout.hasMetadata(fs, id),
-            ext != null && AzaharLayout.hasExtdataMetadata(fs, ext),
-            pending != null
+            formatted,
+            sources.any { it.second.second }
         )
+    }
+
+    /**
+     * Where one extdata id's files are read from: its pending copy when there is one, else its
+     * `user/` folder; the flag says whether it is the pending copy. Null when neither exists.
+     */
+    private fun extdataSource(
+        fs: SaveFs,
+        titleId: String,
+        extdataId: Long
+    ): Pair<String, Boolean>? {
+        val pending = pendingDir(titleId, extdataId)
+        if (fs.isDirectory(pending)) return pending to true
+        val dir = AzaharLayout.extdataDir(fs, extdataId) ?: return null
+        return "$dir/${AzaharLayout.EXTDATA_USER}" to false
+    }
+
+    /** The ids that have pulled extdata waiting in [PENDING_NAME], sorted. */
+    fun pendingIds(fs: SaveFs, titleId: String): List<Long> {
+        val dir = "${AzaharLayout.dataDir(AzaharLayout.normalizeTitleId(titleId))}/$PENDING_NAME"
+        return fs.list(dir)
+            .filter { hex8lower.matches(it) && fs.isDirectory("$dir/$it") }
+            .map { it.toLong(16) }
+            .filter { it in 1 until AzaharLayout.SHARED_EXTDATA_FIRST }
+            .sorted()
+    }
+
+    private val hex8lower = Regex("^[0-9a-f]{8}$")
+
+    /**
+     * Every file of the local save set with the user-folder path it is read from, as
+     * [localSave] counts them; for copying the set out (the sync hooks stage it for save-relay).
+     */
+    fun localFiles(
+        fs: SaveFs,
+        titleId: String,
+        extdataIds: List<Long> = AzaharLayout.defaultExtdataIds(titleId)
+    ): List<Pair<FileEntry, String>> {
+        val id = AzaharLayout.normalizeTitleId(titleId)
+        val ids = (extdataIds.map { AzaharLayout.requireExtdataId(it) } + pendingIds(fs, id))
+            .distinct()
+        val save = AzaharLayout.saveDir(id)
+        val withSource = { dir: String, prefix: String ->
+            scan(fs, dir, prefix).map { it to "$dir/${it.path.removePrefix(prefix)}" }
+        }
+        return (
+            withSource(save, SAVEDATA_PREFIX) +
+                ids.flatMap { e ->
+                    extdataSource(fs, id, e)?.let { withSource(it.first, extdataPrefix(e)) }
+                        ?: emptyList()
+                }
+            ).sortedWith(compareBy(pathOrder) { it.first.path })
     }
 
     private fun scan(fs: SaveFs, dir: String, prefix: String): List<FileEntry> =
@@ -267,7 +330,12 @@ object SaveMap {
     }
 
     /** One folder a pull replaces whole: `<parent>/<name>`, staged beside it. */
-    private class Swap(val parent: String, val name: String, val prefix: String) {
+    private class Swap(
+        val parent: String,
+        val name: String,
+        val prefix: String,
+        val extdataId: Long? = null
+    ) {
         val target get() = "$parent/$name"
         val staging get() = "$parent/$name$STAGING_SUFFIX"
         val replaced get() = "$parent/$name$REPLACED_SUFFIX"
@@ -278,7 +346,7 @@ object SaveMap {
         Swap(AzaharLayout.dataDir(titleId), AzaharLayout.SAVE_ARCHIVE, SAVEDATA_PREFIX)
 
     private fun extdataSwap(dir: String, extdataId: Long) =
-        Swap(dir, AzaharLayout.EXTDATA_USER, extdataPrefix(extdataId))
+        Swap(dir, AzaharLayout.EXTDATA_USER, extdataPrefix(extdataId), extdataId)
 
     /** The pending extdata as a whole folder: staged paths keep their `<id>/` part. */
     private fun pendingSwap(titleId: String) =
@@ -298,79 +366,119 @@ object SaveMap {
      * without the file the game formats the save, deleting the pulled files.
      *
      * Pulled extdata needs this device's extdata folder with its `metadata`; only the game makes
-     * it, with its size limits and icon. When there is no such folder at all, the save is still
-     * written and the extdata is kept in [PENDING_NAME] for [retryPendingExtdata]; the result
-     * says so ([PullResult.note]). When the folder is there without its `metadata`, nothing is
-     * written ([ExtdataNotCreatedException]).
+     * it, with its size limits and icon. When an id has no such folder at all, the save is still
+     * written and that id's extdata is kept in [PENDING_NAME] for [retryPendingExtdata]; the
+     * result says so ([PullResult.note]). When the folder is there without its `metadata`,
+     * nothing is written ([ExtdataNotCreatedException]).
      *
-     * Extdata paths must name [extdataId]. A pull without extdata leaves this device's extdata
-     * (and any pending copy) as it is. Files go to `<folder>.save-relay-incoming/` first and are
-     * checked against their sizes and hashes; then a commit mark is written and the staged
-     * folders replace `00000001/` and `user/` (or the pending folder). A cut-short write is
-     * finished or undone by [recover]. Files the pulled save lacks are gone afterwards.
+     * Extdata paths must name one of [extdataIds]. An id the pull does not carry keeps this
+     * device's extdata (and any pending copy) as it is. Files go to `<folder>.save-relay-incoming/`
+     * first and are checked against their sizes and hashes; then a commit mark is written and the
+     * staged folders replace `00000001/`, each written id's `user/` and the pending folder. A
+     * cut-short write is finished or undone by [recover]. Files the pulled save lacks are gone
+     * afterwards.
      */
     fun writeSave(
         fs: SaveFs,
         titleId: String,
         incoming: List<IncomingFile>,
-        extdataId: Long? = AzaharLayout.defaultExtdataId(titleId)
+        extdataIds: List<Long> = AzaharLayout.defaultExtdataIds(titleId)
     ): PullResult {
         val id = AzaharLayout.normalizeTitleId(titleId)
         checkIncoming(incoming)
-        val extFiles = incoming.filter { it.path.startsWith(EXTDATA_PREFIX) }
-        extFiles.map { AzaharLayout.extdataIdOf(it.path) }.distinct().forEach { got ->
-            if (got != extdataId) {
-                val want = extdataId?.let { "%08x".format(it) } ?: "none"
+        val ids = extdataIds.map { AzaharLayout.requireExtdataId(it) }.distinct()
+        val byId = incoming.filter { it.path.startsWith(EXTDATA_PREFIX) }
+            .groupBy { AzaharLayout.extdataIdOf(it.path) }
+        byId.keys.forEach { got ->
+            if (got !in ids) {
+                val want = ids.joinToString { "%08x".format(it) }.ifEmpty { "none" }
                 throw SaveWriteException(
                     "the pulled extdata ${"%08x".format(got)} is not this title's ($want)"
                 )
             }
         }
-        recover(fs, id, extdataId)
+        recover(fs, id, ids)
         if (!AzaharLayout.hasMetadata(fs, id)) throw SaveNotFormattedException(id)
 
-        val swaps = mutableListOf(saveSwap(id))
-        var pendingId: Long? = null
-        if (extFiles.isNotEmpty()) {
-            val dir = AzaharLayout.extdataDir(fs, extdataId!!)
+        val save = saveSwap(id)
+        val staged = incoming.filter { it.path.startsWith(SAVEDATA_PREFIX) }
+            .map { Triple(it, save.stagedPath(it.path), it.open) }.toMutableList()
+        val swaps = mutableListOf(save)
+        val newPending = mutableListOf<IncomingFile>()
+        val pendingIds = mutableListOf<Long>()
+        for ((e, files) in byId.entries.sortedBy { it.key }) {
+            val dir = AzaharLayout.extdataDir(fs, e)
             when {
                 dir == null -> {
-                    swaps += pendingSwap(id)
-                    pendingId = extdataId
+                    newPending += files
+                    pendingIds += e
                 }
 
-                !AzaharLayout.hasExtdataMetadata(fs, dir) ->
-                    throw ExtdataNotCreatedException(id, extdataId)
+                !AzaharLayout.hasExtdataMetadata(fs, dir) -> throw ExtdataNotCreatedException(id, e)
 
-                else -> swaps += extdataSwap(dir, extdataId)
+                else -> {
+                    val swap = extdataSwap(dir, e)
+                    swaps += swap
+                    staged += files.map { Triple(it, swap.stagedPath(it.path), it.open) }
+                }
             }
         }
-        val swapOf = { path: String -> swaps.first { path.startsWith(it.prefix) } }
-        val written = extFiles.isNotEmpty() && pendingId == null
-        stageAndCommit(fs, id, swaps, written) {
-            incoming.map { file ->
-                Triple(file, swapOf(file.path).stagedPath(file.path), file.open)
+        // The pending folder is replaced whole: the newly pending ids plus the ones the pull does
+        // not carry, which stay as they were.
+        val kept = pendingIds(fs, id).filter { it !in byId.keys }
+        val dropPending = reshapePending(fs, id, newPending, kept, swaps, staged)
+        stageAndCommit(fs, id, swaps, dropPending, staged)
+        recover(fs, id, ids)
+        return PullResult(id, pendingIds)
+    }
+
+    /**
+     * Adds the pending folder to a write when it changes: staged with [newPending] and copies of
+     * the [kept] ids' pending files. Returns true when the write empties it (the commit mark
+     * then says to delete it), false otherwise.
+     */
+    private fun reshapePending(
+        fs: SaveFs,
+        titleId: String,
+        newPending: List<IncomingFile>,
+        kept: List<Long>,
+        swaps: MutableList<Swap>,
+        staged: MutableList<Triple<IncomingFile, String, () -> InputStream>>
+    ): Boolean {
+        val before = pendingIds(fs, titleId)
+        if (newPending.isEmpty() && kept.size == before.size) return false
+        if (newPending.isEmpty() && kept.isEmpty()) return true
+        val swap = pendingSwap(titleId)
+        swaps += swap
+        staged += newPending.map { Triple(it, swap.stagedPath(it.path), it.open) }
+        for (e in kept) {
+            val dir = pendingDir(titleId, e)
+            val prefix = extdataPrefix(e)
+            staged += scan(fs, dir, prefix).map { entry ->
+                val source = "$dir/${entry.path.removePrefix(prefix)}"
+                val file =
+                    IncomingFile(entry.path, entry.size, entry.sha256) { fs.openInput(source) }
+                Triple(file, swap.stagedPath(entry.path), file.open)
             }
         }
-        recover(fs, id, extdataId)
-        return PullResult(id, pendingId)
+        return false
     }
 
     /**
      * Copies each file to its staged path, checks every staged file's size and hash, then writes
-     * the commit mark (saying whether pending extdata is now written). On any failure the staged
-     * folders are deleted and nothing else has changed.
+     * the commit mark (naming the extdata ids it swaps, and saying whether the pending extdata is
+     * now all written). On any failure the staged folders are deleted and nothing else has
+     * changed.
      */
     private fun stageAndCommit(
         fs: SaveFs,
         titleId: String,
         swaps: List<Swap>,
         dropPending: Boolean,
-        files: () -> List<Triple<IncomingFile, String, () -> InputStream>>
+        staged: List<Triple<IncomingFile, String, () -> InputStream>>
     ) {
         swaps.forEach { fs.deleteTree(it.staging) }
         try {
-            val staged = files()
             for ((_, target, open) in staged) {
                 open().use { input -> fs.openOutput(target).use { input.copyTo(it) } }
             }
@@ -381,8 +489,11 @@ object SaveMap {
                     throw SaveWriteException("'${file.path}' does not match its size and hash")
                 }
             }
+            val lines = swaps.mapNotNull { it.extdataId }
+                .map { "$MARK_EXTDATA${AzaharLayout.extdataKey(it)}" } +
+                listOfNotNull(DROP_PENDING.takeIf { dropPending })
             fs.openOutput(markPath(titleId)).use {
-                if (dropPending) it.write(DROP_PENDING.toByteArray())
+                it.write(lines.joinToString("\n").toByteArray())
             }
         } catch (e: Exception) {
             swaps.forEach { fs.deleteTree(it.staging) }
@@ -392,57 +503,72 @@ object SaveMap {
 
     /**
      * Writes extdata a pull left pending, once the game has made the title's extdata folder with
-     * its `metadata`: the pending files replace `user/` whole, as a pull would, and the pending
-     * copy is then deleted. Returns true when it wrote them; false when nothing is pending or the
-     * folder (or its `metadata`) is still missing, in which case the copy stays for next time.
+     * its `metadata`: for each such id the pending files replace `user/` whole, as a pull would,
+     * and that id's pending copy is then deleted; ids whose folder (or `metadata`) is still
+     * missing stay pending for next time. Returns true when it wrote any.
      */
     fun retryPendingExtdata(
         fs: SaveFs,
         titleId: String,
-        extdataId: Long? = AzaharLayout.defaultExtdataId(titleId)
+        extdataIds: List<Long> = AzaharLayout.defaultExtdataIds(titleId)
     ): Boolean {
         val id = AzaharLayout.normalizeTitleId(titleId)
-        if (extdataId == null) return false
-        recover(fs, id, extdataId)
-        val pending = pendingDir(id, extdataId)
-        if (!fs.isDirectory(pending)) return false
-        val dir = AzaharLayout.extdataDir(fs, extdataId) ?: return false
-        if (!AzaharLayout.hasExtdataMetadata(fs, dir)) return false
-        val swap = extdataSwap(dir, extdataId)
-        val prefix = extdataPrefix(extdataId)
-        stageAndCommit(fs, id, listOf(swap), dropPending = true) {
-            scan(fs, pending, prefix).map { e ->
-                val source = "$pending/${e.path.removePrefix(prefix)}"
-                val file = IncomingFile(e.path, e.size, e.sha256) { fs.openInput(source) }
-                Triple(file, swap.stagedPath(e.path), file.open)
+        val ids = extdataIds.map { AzaharLayout.requireExtdataId(it) }.distinct()
+        recover(fs, id, ids)
+        val pending = pendingIds(fs, id)
+        val ready = pending.filter { e ->
+            AzaharLayout.extdataDir(fs, e)?.let { AzaharLayout.hasExtdataMetadata(fs, it) } == true
+        }
+        if (ready.isEmpty()) return false
+        val swaps = mutableListOf<Swap>()
+        val staged = mutableListOf<Triple<IncomingFile, String, () -> InputStream>>()
+        for (e in ready) {
+            val swap = extdataSwap(AzaharLayout.extdataDir(fs, e)!!, e)
+            swaps += swap
+            val dir = pendingDir(id, e)
+            val prefix = extdataPrefix(e)
+            staged += scan(fs, dir, prefix).map { entry ->
+                val source = "$dir/${entry.path.removePrefix(prefix)}"
+                val file =
+                    IncomingFile(entry.path, entry.size, entry.sha256) { fs.openInput(source) }
+                Triple(file, swap.stagedPath(entry.path), file.open)
             }
         }
-        recover(fs, id, extdataId)
+        val dropPending =
+            reshapePending(fs, id, emptyList(), pending - ready.toSet(), swaps, staged)
+        stageAndCommit(fs, id, swaps, dropPending, staged)
+        recover(fs, id, ids + ready)
         return true
     }
 
     /**
      * Finishes or undoes a [writeSave] or [retryPendingExtdata] that was cut short. With the
      * commit mark, every staged folder is swapped in (and the pending extdata deleted when the
-     * mark says it is written); without it, a replaced copy goes back where its folder is
-     * missing. Left-over staged and replaced folders and the mark are then deleted. Never
-     * touches Azahar's metadata or icon files.
+     * mark says it is all written); without it, a replaced copy goes back where its folder is
+     * missing. Left-over staged and replaced folders and the mark are then deleted. The extdata
+     * ids looked at are [extdataIds] and the ones the mark names. Never touches Azahar's
+     * metadata or icon files.
      */
     fun recover(
         fs: SaveFs,
         titleId: String,
-        extdataId: Long? = AzaharLayout.defaultExtdataId(titleId)
+        extdataIds: List<Long> = AzaharLayout.defaultExtdataIds(titleId)
     ) {
         val id = AzaharLayout.normalizeTitleId(titleId)
-        val swaps = listOfNotNull(
-            saveSwap(id),
-            pendingSwap(id),
-            extdataId?.let { e -> AzaharLayout.extdataDir(fs, e)?.let { extdataSwap(it, e) } }
-        )
         val mark = markPath(id)
         val committed = fs.exists(mark)
-        val dropPending = committed &&
-            fs.openInput(mark).use { String(it.readBytes()) }.trim() == DROP_PENDING
+        val lines = if (committed) {
+            fs.openInput(mark).use { String(it.readBytes()) }.lines().map { it.trim() }
+        } else {
+            emptyList()
+        }
+        val dropPending = DROP_PENDING in lines
+        val markIds = lines.filter { it.startsWith(MARK_EXTDATA) }
+            .mapNotNull { it.removePrefix(MARK_EXTDATA).toLongOrNull(16) }
+            .filter { it in 1 until AzaharLayout.SHARED_EXTDATA_FIRST }
+        val ids = (extdataIds.map { AzaharLayout.requireExtdataId(it) } + markIds).distinct()
+        val swaps = listOf(saveSwap(id), pendingSwap(id)) +
+            ids.mapNotNull { e -> AzaharLayout.extdataDir(fs, e)?.let { extdataSwap(it, e) } }
         for (s in swaps) {
             if (committed && fs.isDirectory(s.staging)) {
                 fs.deleteTree(s.replaced)

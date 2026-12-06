@@ -75,7 +75,7 @@ class ExtdataMapTest {
             assertThrows(LayoutException::class.java) { AzaharLayout.requireExtdataId(bad) }
         }
         put("${AzaharLayout.EXTDATA_ROOT}/F000000B/user/shared.dat", a)
-        assertThrows(LayoutException::class.java) { SaveMap.localSave(fs, id, 0xF000000BL) }
+        assertThrows(LayoutException::class.java) { SaveMap.localSave(fs, id, listOf(0xF000000BL)) }
     }
 
     @Test
@@ -115,7 +115,7 @@ class ExtdataMapTest {
         assertFalse(file(AzaharLayout.EXTDATA_ROOT).exists())
 
         put("$ext/user/a.dat", a)
-        val noExt = SaveMap.localSave(fs, id, extdataId = null) as LocalSave.Present
+        val noExt = SaveMap.localSave(fs, id, extdataIds = emptyList()) as LocalSave.Present
         assertEquals(listOf("savedata/main"), noExt.saveSet.files.map { it.path })
     }
 
@@ -279,7 +279,7 @@ class ExtdataMapTest {
             assertThrows(Exception::class.java) { SaveMap.writeSave(fs, id, files) }
         }
         assertThrows(SaveWriteException::class.java) {
-            SaveMap.writeSave(fs, id, pulled, extdataId = null)
+            SaveMap.writeSave(fs, id, pulled, extdataIds = emptyList())
         }
         assertArrayEquals("local".toByteArray(), file("$save/main").readBytes())
         assertArrayEquals(byteArrayOf(1), file("$ext/user/local-only.dat").readBytes())

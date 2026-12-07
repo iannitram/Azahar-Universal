@@ -10,6 +10,7 @@
 package org.citra.citra_emu.saverelay
 
 import java.io.File
+import java.io.FileNotFoundException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import org.junit.Assert.assertArrayEquals
@@ -223,6 +224,23 @@ class SaveMapTest {
         SaveMap.recover(fs, id)
         assertArrayEquals("old".toByteArray(), file("$save/main").readBytes())
         assertFalse(file("$data/${SaveMap.REPLACED_NAME}").exists())
+    }
+
+    @Test
+    fun aFailedSwapPutsTheOldSaveBackAtOnce() {
+        put("$data/${AzaharLayout.METADATA_FILE}", metadata)
+        put("$save/main", "old".toByteArray())
+        val failing = object : SaveFs by fs {
+            override fun rename(path: String, newName: String) {
+                if (path.endsWith(SaveMap.STAGING_NAME)) throw FileNotFoundException(path)
+                fs.rename(path, newName)
+            }
+        }
+        assertThrows(FileNotFoundException::class.java) {
+            SaveMap.writeSave(failing, id, listOf(incoming("savedata/main", main)))
+        }
+        assertArrayEquals("old".toByteArray(), file("$save/main").readBytes())
+        assertEquals(listOf("00000001", "00000001.metadata"), file(data).list()!!.sorted())
     }
 
     @Test

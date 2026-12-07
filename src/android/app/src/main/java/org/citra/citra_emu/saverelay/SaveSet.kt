@@ -233,8 +233,15 @@ object SaveMap {
         }
 
         val save = AzaharLayout.saveDir(id)
-        if (fs.exists(save)) fs.rename(save, REPLACED_NAME)
-        fs.rename(staging, AzaharLayout.SAVE_ARCHIVE)
+        try {
+            if (fs.exists(save)) fs.rename(save, REPLACED_NAME)
+            fs.rename(staging, AzaharLayout.SAVE_ARCHIVE)
+        } catch (e: Exception) {
+            // Put the old save back now: a game started with no `00000001/` formats it, and
+            // a later recover() would then delete the replaced copy.
+            runCatching { recover(fs, id) }.exceptionOrNull()?.let { e.addSuppressed(it) }
+            throw e
+        }
         fs.deleteTree(replaced)
     }
 

@@ -54,7 +54,7 @@ List every conflicted file (`git diff --name-only --diff-filter=U` before commit
 
 Items marked "once #N lands" are not on `master` yet. Drop the mark when the PR merges.
 
-**App identity (#15)**, once #18 lands:
+**App identity (#15)**, on `master` since #18:
 - `src/android/app/build.gradle.kts`: the two `applicationId` lines, `defaultConfig` (`io.github.iannitram.azahar_universal`) and the `googlePlay` flavour (`io.github.iannitram.azahar_universal.googleplay`), with their comments.
 - `src/android/app/src/main/res/values/strings.xml`: `app_name` (`Azahar Universal`) and its comment. Upstream's other strings, translations included, are upstream's.
 
@@ -70,13 +70,13 @@ Items marked "once #N lands" are not on `master` yet. Drop the mark when the PR 
 - `src/android/app/proguard-rules.pro`: `-keep class org.saverelay.** { *; }`.
 - `src/android/app/src/androidTest/saveRelay/` (the smoke test). Fork-only.
 
-**Save mapping (#3, #16)**, once #14, #22 and #23 land:
-- `src/android/app/src/main/java/org/citra/citra_emu/saverelay/` (the whole package: `AzaharLayout.kt`, `SaveSet.kt`, `DocumentsSaveFs.kt`) and its tests in `src/android/app/src/test/java/org/citra/citra_emu/saverelay/`. Fork-only. If upstream renames the `org.citra.citra_emu` package, move these with it.
-- `src/android/app/build.gradle.kts`: `testImplementation("junit:junit:4.13.2")`, unless upstream adds the same dependency.
+**Save mapping (#3, #16)**: `AzaharLayout.kt`, its test and the junit line are on `master` since #14; `SaveSet.kt` and `DocumentsSaveFs.kt` come once #22 and #23 land:
+- `src/android/app/src/main/java/org/citra/citra_emu/saverelay/` (the whole package) and its tests in `src/android/app/src/test/java/org/citra/citra_emu/saverelay/`. Fork-only. If upstream renames the `org.citra.citra_emu` package, move these with it.
+- `src/android/app/build.gradle.kts`: `testImplementation("junit:junit:4.13.2")` and its comment, unless upstream adds the same dependency.
 
 **Sync hooks (#4)**, once its PR lands: the launch and close hooks in `EmulationActivity.kt` and the start and stop path in `NativeLibrary.kt`. That PR adds its exact hunks to this list.
 
-**Fork docs**, once #1 and #13 land:
+**Fork docs**, on `master` since #1 and #13:
 - `README.md`: the fork notice at the top (the quoted block above the Azahar logo). The rest of the README is upstream's.
 - `AGENTS.md`, `CLAUDE.md`, `CHANGELOG.md`, `PIPELINE.md`, `PEERS.md`, `GLOSSARY.md`, `ROADMAP.md`, `SPEC.md` and `docs/`. Fork-only files.
 

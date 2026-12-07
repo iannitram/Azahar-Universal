@@ -14,7 +14,7 @@ Everything you need to work here is in this repo. The full pipeline and rules li
 
 ## This fork
 
-10. **Our delta only.** This is a fork of `azahar-emu/azahar` (upstream, see `PEERS.md`). Our issues and code cover only what we add: save-relay save sync in the Android app. Everything else is upstream's; take it by the upstream sync (a real `git merge` of upstream's `master`, never a cherry-pick or rebase).
+10. **Our delta only.** This is a fork of `azahar-emu/azahar` (upstream, see `PEERS.md`). Our issues and code cover only what we add: save-relay save sync in the Android app. Everything else is upstream's; take it by the upstream sync (a real `git merge` of upstream's `master`, never a cherry-pick or rebase); the steps and the conflict rule are in `docs/upstream-sync.md`.
 11. **Post nothing upstream.** Azahar's `AI-POLICY.md` forbids agent-made issues, pull requests and comments, and LLM-written descriptions. No agent opens, comments on or files anything at `azahar-emu/azahar`. The `upstream` remote has push disabled.
 12. **Licences.** The fork stays GPL-3.0 (`LICENSE.txt`). save-relay is MIT, which GPL-3.0 allows us to link: the combined Android app ships under GPL-3.0 and keeps save-relay's MIT notice with its NOTICE and licence files.
 13. **No game data, ever (M14).** No game files, ROMs, decrypted titles, CIAs or 3DS files, saves from real games, `boot9.bin`, `movable.sed`, `seeddb.bin`, `aes_keys.txt`, seeds or any other keys or dumps go into this repo, a PR, CI, a release, a log or an issue. Tests use synthetic fixtures only. The owner's own 3DS dump is for local device testing by the owner only; nothing read from it is committed or pasted.

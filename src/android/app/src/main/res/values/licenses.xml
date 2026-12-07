@@ -301,6 +301,10 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
     <string name="license_glad_description" translatable="false">Multi-Language Vulkan/GL/GLES/EGL/GLX/WGL Loader-Generator based on the official specs</string>
     <string name="license_glad_link" translatable="false">https://github.com/Dav1dde/glad</string>
     <string name="license_glad_copyright" translatable="false">Copyright © 2013-2022 David Herberth</string>
+    <string name="license_okhttp" translatable="false">OkHttp</string>
+    <string name="license_okhttp_description" translatable="false">HTTP client for Android and Java; carries the save sync requests, WebDAV included</string>
+    <string name="license_okhttp_link" translatable="false">https://github.com/square/okhttp</string>
+    <string name="license_okhttp_link_license" translatable="false">https://github.com/square/okhttp/blob/master/LICENSE.txt</string>
     <string name="license_glslang" translatable="false">Glslang</string>
     <string name="license_glslang_description" translatable="false">Khronos-reference front end for GLSL/ESSL, partial front end for HLSL, and a SPIR-V generator</string>
     <string name="license_glslang_link" translatable="false">https://github.com/KhronosGroup/glslang</string>

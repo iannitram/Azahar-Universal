@@ -6,6 +6,7 @@
 
 - **`libsave_relay.so`** (arm64-v8a only): save-relay's JNI glue (`save_relay_jni.c`) linked with its Rust core and C interface (built `--no-default-features --features ffi`). The x86_64 build of the app has no save-relay.
 - **The Kotlin wrapper** `org.saverelay` (`SaveRelay`, `SaveRelayHost`, `HttpUrlConnectionHost`, `FileCredentialStore`, `LoopbackSignIn`). Nothing of save-relay is copied into this repository.
+- **The app's own host** (#30): `OkHttpRelayHost` on `RelayHttp` (OkHttp 4.12.0, Apache-2.0, the version Coil already brings in), not the wrapper's `HttpUrlConnectionHost`. Android's `HttpURLConnection` refuses WebDAV's PROPFIND, MKCOL, MOVE and COPY, which Nextcloud needs (save-relay's `docs/android.md`, "Methods").
 - **Its licence and NOTICE**: in the app's Licenses screen (`res/values/licenses.xml`, `license_save_relay_*`) and as `assets/licenses/save-relay/LICENSE` and `NOTICE` in the APK, copied at build time from the checkout or the `.aar` that was linked.
 - **`BuildConfig.SAVE_RELAY_VERSION`**: the linked version, empty when the build has none.
 

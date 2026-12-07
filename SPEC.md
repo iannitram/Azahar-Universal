@@ -10,7 +10,7 @@ A project is Spec'd only when the line above has a date and a link. Change a Mus
 
 Everything Azahar itself does and plans is upstream's. Its public roadmap is its GitHub milestones: https://github.com/azahar-emu/azahar/milestones (open on 2026-12-05: 2127.1, 2128.0, 2129.0). We take all of it by merging upstream (#7) and plan none of it here.
 
-Our delta is save sync in the Android app, through save-relay (iannitram/save-relay, MIT, linked in). It is part of save-relay's 1.0: Must M21 there (save-relay#400; ADR 0006 there; save-relay#396 is the library side and save-relay#399 the shared device gate). Every item below is marked **keep on our fork**: Azahar's `AI-POLICY.md` forbids agent-made issues, pull requests and comments, so nothing goes upstream.
+Our delta is save sync in the Android app, through save-relay (iannitram/save-relay, MIT, linked in). It is part of save-relay's 1.0: Must M21 there (save-relay#396 is its working issue; ADR 0006 there, added by save-relay PR #400; save-relay#399 the shared device gate). Every item below is marked **keep on our fork**: Azahar's `AI-POLICY.md` forbids agent-made issues, pull requests and comments, so nothing goes upstream.
 
 Owner rulings behind this spec, 2026-12-05: "Fork Azahar 1.0"; Azahar on Android only for 1.0 (desktop Azahar and other emulators after 1.0); conflicts: newest wins and the older copy is kept as a restorable backup; "keep the lock until quit" (a background push is a checkpoint that keeps the open-elsewhere mark); iOS after 1.0; the save manager app after 1.0; no game data, saves, keys or dumps in any repo.
 

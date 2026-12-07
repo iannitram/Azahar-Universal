@@ -2,7 +2,7 @@
 
 This fork is upstream Azahar (`azahar-emu/azahar`, GPL-3.0) plus one delta: save-relay save sync in the Android app. This map covers only the delta and the upstream places it hooks into; everything else is upstream's and is not mapped here. The plan and the order of work: `ROADMAP.md`. Status words: `present` (on `master`) or `planned (#issue)`.
 
-Drafted at Spec, 2026-12-05, against upstream `104e0d17c`. Nothing of the delta is built yet.
+Drafted at Spec, 2026-12-05, against upstream `104e0d17c`. Refreshed 2026-12-07 at the move to Dev Loop: on `master` are the save layout (`saverelay/AzaharLayout.kt` and its test, imported from Tandem in #14, so the package now exists) and the app identity (#15, the `applicationId` and `app_name` lines). The rest of the delta is in open PRs (next section); each PR moves its own rows below to `present` when it merges, as the rubric asks.
 
 ## Where the Android app lives (upstream, read only for us)
 
@@ -32,10 +32,25 @@ Drafted at Spec, 2026-12-05, against upstream `104e0d17c`. Nothing of the delta 
 | `saverelay/SaveSet.kt` | lists a title's save files with hashes through `DocumentsTree`; stages an incoming save and swaps it in whole, never half | planned (#3, #4) |
 | `saverelay/SyncHooks.kt` | pull before start, push after quit, mark at launch, checkpoint on background, stale-mark clear at next start; registered through `EmulationLifecycleUtil` and the activity lifecycle | planned (#4, #12) |
 | `saverelay/Conflict.kt` | newest wins, the loser kept as a backup; backup list and restore | planned (#6) |
-| `features/settings/` Save sync section, `fragments/SaveSyncFragment.kt`, `res/` strings and layouts | sign-in, sign-out, the service and account shown | planned (#5) |
+| `features/settings/` Save sync section, `fragments/SaveSyncFragment.kt`, `res/` strings and layouts | sign-in, sign-out, the service and account shown; Dropbox and Google Drive through save-relay's `LoopbackSignIn` in a Custom Tab, Nextcloud through a server, user and app password form | planned (#5, split: #27 the screen and Dropbox, #28 Google Drive, #29 Nextcloud) |
 | `src/android/app/src/test/java/org/citra/citra_emu/saverelay/` | JVM unit tests on a synthetic Azahar tree (invented title ids) and the service fakes | planned (#3, #4, #6) |
 | `.github/workflows/android-fork.yml` | the fork's Android build and unit tests, 3-day artifacts | planned (#8) |
 | `docs/save-relay.md`, `docs/upstream-sync.md`, `docs/device-gate.md` | how to bump save-relay, how to merge upstream, the owner's gate steps | planned (#2, #7, #9) |
+
+## In open PRs on 2026-12-07
+
+What each open PR adds, so an issue started now knows the names it will build on. The table above changes only as each one merges.
+
+| PR | Issue | Adds |
+|---|---|---|
+| #19 | #2 | the save-relay link: `save-relay.properties` (the pin), Gradle tasks for a local save-relay checkout or the pinned `.aar` checked by SHA-256, `jni/save_relay/CMakeLists.txt` (local mode), the licences entry and `docs/save-relay.md` |
+| #20 | #8 | `.github/workflows/android-fork.yml` |
+| #22 | #3 | `saverelay/SaveSet.kt` (`SaveMap`), `saverelay/DocumentsSaveFs.kt` (`SaveFs` over the Storage Access Framework tree) |
+| #23 | #16 | extdata in `AzaharLayout.kt` and `SaveSet.kt` |
+| #24 | #7 | `docs/upstream-sync.md` |
+| #25 | #4 | #19's link plus the hooks: `src/saveRelay/java/.../saverelay/SaveRelayLink.kt` (a source set compiled only when save-relay is linked; the one shared `SaveRelay`, which the sign-in screen uses too), `saverelay/RelayClient.kt`, `SyncEngine.kt`, `SaveSync.kt`, `SyncSession.kt`, `ExtdataIds.kt`, `jni/save_sync.cpp`; these replace the planned `SyncHooks.kt` |
+
+Nextcloud needs one more piece (#29): save-relay's `HttpUrlConnectionHost` cannot send WebDAV's PROPFIND, MKCOL, MOVE and COPY (save-relay's `docs/android.md`), so `SaveRelayLink.kt` gets a host that sends every method.
 
 ## How save-relay is linked (#2, save-relay#375)
 

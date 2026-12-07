@@ -66,7 +66,11 @@ sealed class LocalSave {
     /** Neither a `data/00000001/` folder nor an extdata folder: never started here. */
     object NoFolder : LocalSave()
 
-    /** The folders are there but hold no files. */
+    /**
+     * The folders are there but hold no save files. Extdata without a save is no save set:
+     * save-relay's 3DS contract (`threeds::layout::check_set`) refuses it on the local set before
+     * any sync, pull included.
+     */
     object Empty : LocalSave()
 
     /**
@@ -224,7 +228,7 @@ object SaveMap {
         val extSource = pending ?: ext?.let { "$it/${AzaharLayout.EXTDATA_USER}" }
         val entries = scan(fs, save, SAVEDATA_PREFIX) +
             (extSource?.let { scan(fs, it, extdataPrefix(extdataId!!)) } ?: emptyList())
-        if (entries.isEmpty()) return LocalSave.Empty
+        if (entries.none { it.path.startsWith(SAVEDATA_PREFIX) }) return LocalSave.Empty
         return LocalSave.Present(
             SaveSet(entries.sortedWith(compareBy(pathOrder) { it.path })),
             AzaharLayout.hasMetadata(fs, id),

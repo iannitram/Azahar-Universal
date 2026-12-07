@@ -123,6 +123,13 @@ class ExtdataMapTest {
     }
 
     @Test
+    fun extdataWithoutASaveIsNoSaveSet() {
+        put("$ext/metadata", extMetadata)
+        put("$ext/user/a.dat", a)
+        assertEquals(LocalSave.Empty, SaveMap.localSave(fs, id))
+    }
+
+    @Test
     fun incomingExtdataPathsAreCheckedLikeSavePaths() {
         AzaharLayout.requireSafeRelative("extdata/0000f0e1/a.dat")
         AzaharLayout.requireSafeRelative("extdata/0000f0e1/sub/b.dat")

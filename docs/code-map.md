@@ -19,7 +19,7 @@ Drafted at Spec, 2026-12-05, against upstream `104e0d17c`. Nothing of the delta 
 | `.../utils/DocumentsTree.kt`, `CitraApplication.documentsTree` | the user folder, reached through the Storage Access Framework tree the player picked (`folderUriHelper`, `copyFile`, `renameFile`, `deleteDocument`) | #3 and #4 read and write saves only through this |
 | `.../features/settings/` (`model/CitraSettings.kt` sections, `ui/SettingsFragmentPresenter.kt`) | the settings screens, one `SECTION_*` per screen | #5 adds a Save sync section |
 | `.../fragments/LicensesFragment.kt` | the licences list | #2 adds save-relay (MIT) |
-| `src/android/app/src/main/jni/` | the C++ side of the app (`native.cpp`, `id_cache.cpp`) | not touched: save-relay's JNI ships inside its `.aar` |
+| `src/android/app/src/main/jni/` | the C++ side of the app (`native.cpp`, `id_cache.cpp`) | not touched, except `save_relay/CMakeLists.txt` (#2), which links save-relay's JNI glue only for a local checkout (`saveRelayDir`); the pinned `.aar` carries it already built |
 | `.github/workflows/build.yml` (job `android`, `.ci/android.sh`) | upstream's Android build | #8 adds a fork job beside it; upstream jobs stay |
 
 ## Our delta (planned)
@@ -35,7 +35,7 @@ Drafted at Spec, 2026-12-05, against upstream `104e0d17c`. Nothing of the delta 
 | `features/settings/` Save sync section, `fragments/SaveSyncFragment.kt`, `res/` strings and layouts | sign-in, sign-out, the service and account shown | planned (#5) |
 | `src/android/app/src/test/java/org/citra/citra_emu/saverelay/` | JVM unit tests on a synthetic Azahar tree (invented title ids) and the service fakes | planned (#3, #4, #6) |
 | `.github/workflows/android-fork.yml` | the fork's Android build and unit tests, 3-day artifacts | planned (#8) |
-| `docs/save-relay.md`, `docs/upstream-sync.md`, `docs/device-gate.md` | how to bump save-relay, how to merge upstream, the owner's gate steps | planned (#2, #7, #9) |
+| `docs/save-relay.md`, `docs/upstream-sync.md`, `docs/device-gate.md` | how to bump save-relay, how to merge upstream, the owner's gate steps | `docs/save-relay.md` present (#2); the others planned (#7, #9) |
 
 ## How save-relay is linked (#2, save-relay#375)
 
@@ -55,6 +55,7 @@ Azahar-Universal APK (GPL-3.0)
 - The `.aar` is fetched by a Gradle task at a pinned save-relay release tag and checked against its SHA-256 before use (the same pattern as upstream's `downloadVulkanValidationLayers` task), then added as a `files(...)` `implementation` dependency. No save-relay source is copied into this repo.
 - save-relay is MIT; the combined app ships under GPL-3.0 with save-relay's licence and NOTICE in the licences screen and the APK.
 - Until save-relay#375 publishes the asset, issues build against a small stub of the wrapper's documented calls in the test source set only.
+- The pin (`version`, `url`, `sha256`) lives only in `src/android/app/save-relay.properties`. No save-relay release carries the `.aar` yet, so `sha256` is empty and a local checkout (`saveRelayDir`, built with cargo) is the only way to link it today; with neither, the app builds without save-relay. `docs/save-relay.md` (#2).
 
 ## How it fits together
 

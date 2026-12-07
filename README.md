@@ -1,3 +1,9 @@
+> **This is Azahar-Universal, a fork of [Azahar](https://github.com/azahar-emu/azahar).** It is not made or supported by the Azahar team; please do not report its problems to them.
+>
+> **What this fork adds:** save sync in the Android app. A 3DS game's saves move between Azahar on Android and a real 3DS (through its homebrew app) via [save-relay](https://github.com/iannitram/save-relay), on Dropbox, Google Drive or Nextcloud. The app pulls a title's save when the game starts and pushes it when the game closes; when two copies both changed, the newest wins and the older one is kept as a backup you can restore. Everything else is upstream Azahar, kept current by merging upstream.
+>
+> **Licence:** GPL-3.0, like upstream (`LICENSE.txt`). save-relay is MIT-licensed and linked in; its notice ships with the app. No games, saves, keys or dumps are ever stored in this repo. Fork status and plans: `PIPELINE.md`, `CHANGELOG.md`.
+
 ![Azahar Emulator](https://azahar-emu.org/resources/images/logo/azahar-name-and-logo.svg)
 
 ![Current Release](https://img.shields.io/github/v/release/azahar-emu/azahar?label=Current%20Release)

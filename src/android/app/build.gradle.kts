@@ -63,7 +63,9 @@ android {
     defaultConfig {
         // The application ID refers to Lime3DS to allow for
         // the Play Store listing, which was originally set up for Lime3DS, to still be used.
-        applicationId = "org.azahar_emu.azahar"
+        // Azahar-Universal (#15): our own id, so the fork installs beside the official Azahar app. Fork-owned: an
+        // upstream merge keeps these id lines (#7).
+        applicationId = "io.github.iannitram.azahar_universal"
         minSdk = 29
         targetSdk = 37
         versionCode = autoVersion
@@ -180,7 +182,7 @@ android {
         register("googlePlay") {
             dimension = "version"
             versionNameSuffix = "-googleplay"
-            applicationId = "io.github.lime3ds.android"
+            applicationId = "io.github.iannitram.azahar_universal.googleplay" // fork-owned (#15)
         }
     }
 
@@ -218,6 +220,9 @@ dependencies {
     implementation("io.coil-kt:coil:2.7.0")
     implementation("org.ini4j:ini4j:0.5.4")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.2")
+
+    // Azahar-Universal: JVM unit tests for the save-relay sync package (saverelay/).
+    testImplementation("junit:junit:4.13.2")
 }
 
 // Download Vulkan Validation Layers from the KhronosGroup GitHub.

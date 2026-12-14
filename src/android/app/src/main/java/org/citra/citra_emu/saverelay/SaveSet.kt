@@ -66,7 +66,11 @@ sealed class LocalSave {
     /** Neither a `data/00000001/` folder nor an extdata folder: never started here. */
     object NoFolder : LocalSave()
 
-    /** The folders are there but hold no files. */
+    /**
+     * The folders are there but hold no save files. Extdata without a save is no save set:
+     * save-relay's 3DS contract (`threeds::layout::check_set`) refuses it on the local set before
+     * any sync, pull included.
+     */
     object Empty : LocalSave()
 
     /**
@@ -232,7 +236,7 @@ object SaveMap {
         if (!fs.isDirectory(save) && sources.isEmpty()) return LocalSave.NoFolder
         val entries = scan(fs, save, SAVEDATA_PREFIX) +
             sources.flatMap { (e, source) -> scan(fs, source.first, extdataPrefix(e)) }
-        if (entries.isEmpty()) return LocalSave.Empty
+        if (entries.none { it.path.startsWith(SAVEDATA_PREFIX) }) return LocalSave.Empty
         val formatted = ids.isNotEmpty() && ids.all { e ->
             AzaharLayout.extdataDir(fs, e)?.let { AzaharLayout.hasExtdataMetadata(fs, it) } == true
         }
@@ -485,7 +489,22 @@ object SaveMap {
                 Triple(file, swap.stagedPath(entry.path), file.open)
             }
         }
+<<<<<<< HEAD
         return false
+=======
+        try {
+            recover(fs, id, extdataId)
+        } catch (e: Exception) {
+            // Put the old save back now: a game started with no `00000001/` formats it. Without
+            // the commit mark recover() undoes the swap instead of finishing it.
+            runCatching {
+                fs.deleteTree(markPath(id))
+                recover(fs, id, extdataId)
+            }.exceptionOrNull()?.let { e.addSuppressed(it) }
+            throw e
+        }
+        return PullResult(id, pendingId)
+>>>>>>> origin/sat/16-extdata
     }
 
     /**

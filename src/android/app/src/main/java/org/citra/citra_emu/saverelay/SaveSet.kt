@@ -489,22 +489,7 @@ object SaveMap {
                 Triple(file, swap.stagedPath(entry.path), file.open)
             }
         }
-<<<<<<< HEAD
         return false
-=======
-        try {
-            recover(fs, id, extdataId)
-        } catch (e: Exception) {
-            // Put the old save back now: a game started with no `00000001/` formats it. Without
-            // the commit mark recover() undoes the swap instead of finishing it.
-            runCatching {
-                fs.deleteTree(markPath(id))
-                recover(fs, id, extdataId)
-            }.exceptionOrNull()?.let { e.addSuppressed(it) }
-            throw e
-        }
-        return PullResult(id, pendingId)
->>>>>>> origin/sat/16-extdata
     }
 
     /**

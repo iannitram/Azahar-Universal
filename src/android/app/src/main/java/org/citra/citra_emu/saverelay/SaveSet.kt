@@ -442,7 +442,17 @@ object SaveMap {
         val kept = pendingIds(fs, id).filter { it !in byId.keys }
         val dropPending = reshapePending(fs, id, newPending, kept, swaps, staged)
         stageAndCommit(fs, id, swaps, dropPending, staged)
-        recover(fs, id, ids)
+        try {
+            recover(fs, id, ids)
+        } catch (e: Exception) {
+            // Put the old save back now: a game started with no `00000001/` formats it. Without
+            // the commit mark recover() undoes the swap instead of finishing it.
+            runCatching {
+                fs.deleteTree(markPath(id))
+                recover(fs, id, ids)
+            }.exceptionOrNull()?.let { e.addSuppressed(it) }
+            throw e
+        }
         return PullResult(id, pendingIds)
     }
 

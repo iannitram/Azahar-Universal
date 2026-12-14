@@ -2,7 +2,7 @@
 
 This fork is upstream Azahar (`azahar-emu/azahar`, GPL-3.0) plus one delta: save-relay save sync in the Android app. This map covers only the delta and the upstream places it hooks into; everything else is upstream's and is not mapped here. The plan and the order of work: `ROADMAP.md`. Status words: `present` (on `master`) or `planned (#issue)`.
 
-Drafted at Spec, 2026-12-05, against upstream `104e0d17c`. Nothing of the delta is built yet.
+Drafted at Spec, 2026-12-05, against upstream `104e0d17c`. Refreshed 2026-12-07 at the move to Dev Loop: on `master` are the save layout (`saverelay/AzaharLayout.kt` and its test, imported from Tandem in #14, so the package now exists) and the app identity (#15, the `applicationId` and `app_name` lines). The rest of the delta is in open PRs (next section); each PR moves its own rows below to `present` when it merges, as the rubric asks.
 
 ## Where the Android app lives (upstream, read only for us)
 
@@ -15,11 +15,11 @@ Drafted at Spec, 2026-12-05, against upstream `104e0d17c`. Nothing of the delta 
 | `.../utils/EmulationLifecycleUtil.kt` | shutdown and pause/resume hook lists | #4 registers its push here rather than editing upstream's call sites |
 | `.../NativeLibrary.kt` | JNI calls into the core (`stopEmulation`, `playTimeManagerGetCurrentTitleId`, ...) | title id of the running game |
 | `.../model/Game.kt` | a game in the list (`titleId`, `path`) and its launch intent | title id before launch |
-| `.../adapters/GameAdapter.kt` | the game list, its long-press menu and `getGameDirectories()`, which builds the save, extdata, update and DLC paths from the title id | the save path rule #3 must match; the game menu gets "Backups" (#6) and "Sync now" (S3) |
+| `.../adapters/GameAdapter.kt` | the game list, its long-press menu and `getGameDirectories()`, which builds the save, extdata, update and DLC paths from the title id | the save path rule #3 must match; the game menu gets "Backups" (#6) and "Sync now" (S2) |
 | `.../utils/DocumentsTree.kt`, `CitraApplication.documentsTree` | the user folder, reached through the Storage Access Framework tree the player picked (`folderUriHelper`, `copyFile`, `renameFile`, `deleteDocument`) | #3 and #4 read and write saves only through this |
 | `.../features/settings/` (`model/CitraSettings.kt` sections, `ui/SettingsFragmentPresenter.kt`) | the settings screens, one `SECTION_*` per screen | #5 adds a Save sync section |
 | `.../fragments/LicensesFragment.kt` | the licences list | #2 adds save-relay (MIT) |
-| `src/android/app/src/main/jni/` | the C++ side of the app (`native.cpp`, `id_cache.cpp`) | not touched: save-relay's JNI ships inside its `.aar` |
+| `src/android/app/src/main/jni/` | the C++ side of the app (`native.cpp`, `id_cache.cpp`) | not touched, except `save_relay/CMakeLists.txt` (#2), which links save-relay's JNI glue only for a local checkout (`saveRelayDir`); the pinned `.aar` carries it already built |
 | `.github/workflows/build.yml` (job `android`, `.ci/android.sh`) | upstream's Android build | #8 adds a fork job beside it; upstream jobs stay |
 
 ## Our delta (planned)
@@ -35,10 +35,25 @@ Drafted at Spec, 2026-12-05, against upstream `104e0d17c`. Nothing of the delta 
 | `saverelay/SaveSync.kt` | the Android side: `SaveSyncPaths`, inert unless linked and signed in, one worker thread for every sync, a `Session` per launch, dialogs and the syncing line on the emulation screen, the bounded (3 s) wait in `EmulationActivity.onDestroy` | present (#4); background checkpoint planned (#12) |
 | `saverelay/RelayClient.kt`, `saverelay/ExtdataIds.kt`, `jni/save_sync.cpp` | the save-relay calls the hooks make and their answer envelope; every extdata id the exheader names (`ExheaderReader` over JNI into `NCCHContainer`) | present (#4) |
 | `saverelay/Conflict.kt` | newest wins, the loser kept as a backup; backup list and restore | planned (#6) |
-| `features/settings/` Save sync section, `fragments/SaveSyncFragment.kt`, `res/` strings and layouts | sign-in, sign-out, the service and account shown | planned (#5) |
+| `features/settings/` Save sync section, `fragments/SaveSyncFragment.kt`, `res/` strings and layouts | sign-in, sign-out, the service and account shown; Dropbox and Google Drive through save-relay's `LoopbackSignIn` in a Custom Tab, Nextcloud through a server, user and app password form | planned (#5, split: #27 the screen and Dropbox, #28 Google Drive, #29 Nextcloud) |
 | `src/android/app/src/test/java/org/citra/citra_emu/saverelay/` | JVM unit tests on a synthetic Azahar tree (invented title ids) and the service fakes | planned (#3, #4, #6) |
 | `.github/workflows/android-fork.yml` | the fork's Android build and unit tests, 3-day artifacts | planned (#8) |
-| `docs/save-relay.md`, `docs/upstream-sync.md`, `docs/device-gate.md` | how to bump save-relay, how to merge upstream, the owner's gate steps | planned (#2, #7, #9) |
+| `docs/save-relay.md`, `docs/upstream-sync.md`, `docs/device-gate.md` | how to bump save-relay, how to merge upstream, the owner's gate steps | `docs/save-relay.md` present (#2); the others planned (#7, #9) |
+
+## In open PRs on 2026-12-07
+
+What each open PR adds, so an issue started now knows the names it will build on. The table above changes only as each one merges.
+
+| PR | Issue | Adds |
+|---|---|---|
+| #19 | #2 | the save-relay link: `save-relay.properties` (the pin), Gradle tasks for a local save-relay checkout or the pinned `.aar` checked by SHA-256, `jni/save_relay/CMakeLists.txt` (local mode), the licences entry and `docs/save-relay.md` |
+| #20 | #8 | `.github/workflows/android-fork.yml` |
+| #22 | #3 | `saverelay/SaveSet.kt` (`SaveMap`), `saverelay/DocumentsSaveFs.kt` (`SaveFs` over the Storage Access Framework tree) |
+| #23 | #16 | extdata in `AzaharLayout.kt` and `SaveSet.kt` |
+| #24 | #7 | `docs/upstream-sync.md` |
+| #25 | #4 | #19's link plus the hooks: `src/saveRelay/java/.../saverelay/SaveRelayLink.kt` (a source set compiled only when save-relay is linked; the one shared `SaveRelay`, which the sign-in screen uses too), `saverelay/RelayClient.kt`, `SyncEngine.kt`, `SaveSync.kt`, `SyncSession.kt`, `ExtdataIds.kt`, `jni/save_sync.cpp`; these replace the planned `SyncHooks.kt` |
+
+Nextcloud needs one more piece (#29): save-relay's `HttpUrlConnectionHost` cannot send WebDAV's PROPFIND, MKCOL, MOVE and COPY (save-relay's `docs/android.md`), so `SaveRelayLink.kt` gets a host that sends every method.
 
 ## How save-relay is linked (#2, save-relay#375)
 
@@ -58,6 +73,7 @@ Azahar-Universal APK (GPL-3.0)
 - The `.aar` is fetched by a Gradle task at a pinned save-relay release tag and checked against its SHA-256 before use (the same pattern as upstream's `downloadVulkanValidationLayers` task), then added as a `files(...)` `implementation` dependency. No save-relay source is copied into this repo.
 - save-relay is MIT; the combined app ships under GPL-3.0 with save-relay's licence and NOTICE in the licences screen and the APK.
 - Until save-relay#375 publishes the asset, issues build against a small stub of the wrapper's documented calls in the test source set only.
+- The pin (`version`, `url`, `sha256`) lives only in `src/android/app/save-relay.properties`. No save-relay release carries the `.aar` yet, so `sha256` is empty and a local checkout (`saveRelayDir`, built with cargo) is the only way to link it today; with neither, the app builds without save-relay. `docs/save-relay.md` (#2).
 
 ## How it fits together
 
@@ -86,4 +102,4 @@ game list tap -> EmulationActivity.onCreate
 - New code goes in the `saverelay` package; upstream files get only the few calls that hook it in, so upstream merges (#7) stay easy.
 - Upstream's whitespace rules hold for every file we add (`hooks/pre-commit`, clang-format and ktlint in CI).
 - Licence headers: upstream's check (`.ci/license-header.rb`, run by `license-header.yml` on PRs to `master`) wants the Citra/Azahar header on every changed `.kt`. Our own new files say `// Copyright 2026 Azahar-Universal contributors`, `// Licensed under GPLv3 or any later version`, `// Refer to the LICENSE.txt file included.`; imported peer files keep their author's header. Both fail upstream's check by design (its own message allows that for code not by the Azahar team); #8 runs a fork variant that accepts these two forms.
-- No game data, saves, keys or dumps in any file, test or log (M14).
+- No game data, saves, keys or dumps in any file, test or log (M8; M14 in save-relay).

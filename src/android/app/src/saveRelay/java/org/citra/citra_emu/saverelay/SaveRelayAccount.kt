@@ -37,15 +37,14 @@ class SaveRelayAccount(context: Context) : AccountRelay {
 
     override fun accountStatus(): String = relay.accountStatus()
 
-    override fun signInStart(service: String, openPage: (String) -> Unit): String =
-        try {
-            gen = signIn.start(service, device = DEVICE) { url -> openPage(url) }
-            OK
-        } catch (e: LoopbackSignIn.StartException) {
-            envelope("start_failed", e.message)
-        } catch (e: Exception) {
-            envelope("start_failed", null)
-        }
+    override fun signInStart(service: String, openPage: (String) -> Unit): String = try {
+        gen = signIn.start(service, device = DEVICE) { url -> openPage(url) }
+        OK
+    } catch (e: LoopbackSignIn.StartException) {
+        envelope("start_failed", e.message)
+    } catch (e: Exception) {
+        envelope("start_failed", null)
+    }
 
     override fun signInFinish(): String {
         val failure = signIn.await(gen) ?: return OK

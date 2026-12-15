@@ -153,6 +153,55 @@ class SyncEngineTest {
     }
 
     @Test
+    fun aKillAfterACheckpointLosesNoSaveAndTheNextStartIsNotHeldByItsOwnMark() {
+        consoleHasPushed()
+        bootedOnce()
+        engine.launch(title, FakePrompter())
+        put("$save/main", "saved before the switch".toByteArray())
+        assertTrue(engine.checkpoint(title).done)
+        // Killed after the checkpoint: no quit runs, so the mark stays up.
+        assertEquals("tablet", service.mark)
+        relay.calls.clear()
+
+        val ui = FakePrompter()
+        val next = SyncEngine(relay, fs, work).launch(title, ui)
+
+        assertTrue(next.boot)
+        assertEquals(0, ui.heldAsked)
+        assertEquals(listOf("pull"), relay.calls)
+        assertEquals("noop", next.outcome)
+        assertArrayEquals(
+            "saved before the switch".toByteArray(),
+            service.current!!.files["savedata/main"]
+        )
+        assertArrayEquals("saved before the switch".toByteArray(), read("$save/main"))
+        assertEquals("tablet", service.mark)
+    }
+
+    @Test
+    fun aFailedCheckpointKeepsTheMarkAndTheSaveAndIsNoticedAtTheNextStart() {
+        consoleHasPushed()
+        bootedOnce()
+        engine.launch(title, FakePrompter())
+        put("$save/main", "before a failed switch".toByteArray())
+        relay.failWith = "io"
+
+        assertFalse(engine.checkpoint(title).done)
+        assertEquals("tablet", service.mark)
+        assertArrayEquals("before a failed switch".toByteArray(), read("$save/main"))
+
+        relay.failWith = null
+        val ui = FakePrompter()
+        engine.launch(title, ui)
+        assertEquals(listOf(Words.checkpointFailed(title.name)), ui.notices)
+        assertEquals("tablet", service.mark)
+
+        val again = FakePrompter()
+        engine.launch(title, again)
+        assertTrue(again.notices.isEmpty())
+    }
+
+    @Test
     fun aQuitPushThatDoesNotFinishIsPushedFirstAtTheNextStart() {
         consoleHasPushed()
         bootedOnce()

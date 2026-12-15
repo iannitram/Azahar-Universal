@@ -72,7 +72,7 @@ data class PushResult(val done: Boolean, val outcome: String)
  *   ([pushWaitingFile]), then the pull, which writes this device's open-elsewhere mark;
  * - [quit], after the game has stopped: the push that clears the mark, flagged as waiting until
  *   it succeeds, so the next [launch] pushes first;
- * - [checkpoint], when the app goes to the background: a push that keeps the mark (#12 wires it).
+ * - [checkpoint], when the app goes to the background: a push that keeps the mark (#12).
  *
  * A title's first sync on this device (no sync history in save-relay for it) prefers the
  * service's copy and keeps this device's as a backup (PM ruling on #6, 2026-12-05). Later
@@ -107,6 +107,9 @@ class SyncEngine(
         pushWaitingFile(title).delete()
     }
 
+    /** Written when a checkpoint fails; the next launch shows its notice and removes it (#12). */
+    fun checkpointFailedFile(title: SyncTitle): File = File(titleDir(title), "checkpoint-failed")
+
     /**
      * Before the game boots: brings the save on this device up to date. Always returns
      * [LaunchResult.boot] true unless the person cancelled; offline, failures and refusals start
@@ -120,6 +123,12 @@ class SyncEngine(
             log("tidy failed: ${e.javaClass.simpleName}")
             ui.notice(Words.couldNotRead(title.name))
             return LaunchResult(boot = true, pushAtQuit = false, outcome = "unreadable")
+        }
+
+        val failed = checkpointFailedFile(title)
+        if (failed.isFile) {
+            failed.delete()
+            ui.notice(Words.checkpointFailed(title.name))
         }
 
         if (pushWaiting(title)) {
@@ -226,11 +235,21 @@ class SyncEngine(
     }
 
     /**
-     * When the app goes to the background with the game open: a push that keeps the mark.
-     * Not wired yet: the background checkpoint is #12, which calls this from the activity's
-     * pause path under the same one-at-a-time rule.
+     * When the app goes to the background with the game open: a push that keeps the mark (#12,
+     * called by `SaveSync` when the emulation screen stops). A failure leaves the mark and the
+     * local save as they were and is noticed at the next launch; a later success clears it.
      */
-    fun checkpoint(title: SyncTitle): PushResult = push(title, checkpoint = true)
+    fun checkpoint(title: SyncTitle): PushResult {
+        val result = push(title, checkpoint = true)
+        val failed = checkpointFailedFile(title)
+        if (result.done) {
+            failed.delete()
+        } else if (result.outcome != "not_set_up") {
+            failed.parentFile?.mkdirs()
+            failed.writeText("${title.titleId}\n")
+        }
+        return result
+    }
 
     private fun push(title: SyncTitle, checkpoint: Boolean): PushResult {
         val answer = try {
@@ -423,6 +442,10 @@ object Words {
     fun notWritten(game: String) =
         "Couldn't write the synced save of $game; the save on this device is unchanged. " +
             "The synced save stays on the service until your next quit moves it to backups."
+
+    fun checkpointFailed(game: String) =
+        "Couldn't upload $game's save when you left it. The save on this device is unchanged " +
+            "and uploads the next time you quit with a connection."
 
     fun couldNotRead(game: String) =
         "Couldn't read $game's save folder, so it was not synced. It starts on the save on this device."

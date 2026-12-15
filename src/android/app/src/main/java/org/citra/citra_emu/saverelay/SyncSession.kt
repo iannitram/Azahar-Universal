@@ -7,7 +7,9 @@ package org.citra.citra_emu.saverelay
 
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.ExecutorService
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
@@ -194,6 +196,11 @@ class SyncCoordinator(
             }
         }
         synchronized(lock) { pruneChainLocked() }
+    }
+
+    /** Checkpoints the open game when the app goes to the background (#12); see [Session.checkpoint]. */
+    fun checkpointCurrent(timeoutMs: Long = quitWaitMs) {
+        current?.checkpoint(timeoutMs)
     }
 
     private fun activeHost(): SyncHost? = synchronized(lock) {
@@ -504,6 +511,36 @@ class SyncCoordinator(
             } catch (x: Exception) {
                 log("could not queue quit push: ${x.javaClass.simpleName}")
                 completeDone()
+            }
+        }
+
+        /**
+         * On the main thread when the app goes to the background (#12): queues a checkpoint on the
+         * worker, behind any sync in progress, and waits at most [timeoutMs] for it. Only the
+         * open game (booted, not stopped, still the current session) is checkpointed. A push that
+         * outlasts the wait is not stopped: it runs on, and the mark it keeps is what the next
+         * start clears (save-relay#365).
+         */
+        fun checkpoint(timeoutMs: Long) {
+            val e = engine
+            val t = title
+            if (!booted || cancelled || ended.get() || current !== this || e == null || t == null) {
+                return
+            }
+            val pending = try {
+                worker.submit<PushResult> { e.checkpoint(t) }
+            } catch (x: RejectedExecutionException) {
+                log("could not queue checkpoint: ${x.javaClass.simpleName}")
+                return
+            }
+            try {
+                log("checkpoint: ${pending.get(timeoutMs, TimeUnit.MILLISECONDS).outcome}")
+            } catch (_: TimeoutException) {
+                log("checkpoint still running after ${timeoutMs}ms; it finishes in the background")
+            } catch (_: ExecutionException) {
+                log("checkpoint failed")
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
             }
         }
 

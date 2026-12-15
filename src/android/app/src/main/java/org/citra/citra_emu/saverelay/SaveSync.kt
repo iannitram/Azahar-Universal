@@ -63,7 +63,7 @@ class SaveSyncPaths(filesDir: File) {
  *   [Session.cancel] when the fragment stops the game;
  * - `EmulationActivity`: [attach]/[detach] for dialogs and the syncing line, and
  *   [cancelCurrent]/[awaitQuit] around stopping emulation in `onNewIntent` and `onDestroy`.
- * The background checkpoint (`onPause`, [SyncEngine.checkpoint]) is #12.
+ * - `EmulationActivity.onStop`: [checkpointCurrent] when the app goes to the background (#12).
  */
 object SaveSync {
     const val QUIT_WAIT_MS = 3000L
@@ -176,6 +176,12 @@ object SaveSync {
      */
     fun awaitQuit(timeoutMs: Long = QUIT_WAIT_MS) =
         coordinator.awaitQuit(timeoutMs) { showSavingToast() }
+
+    /**
+     * Called by the activity when it stops for the background (not when it finishes or rotates):
+     * a checkpoint push of the open game that keeps the mark, waited for at most [QUIT_WAIT_MS].
+     */
+    fun checkpointCurrent() = coordinator.checkpointCurrent(QUIT_WAIT_MS)
 
     private fun showSavingToast() {
         val show = {

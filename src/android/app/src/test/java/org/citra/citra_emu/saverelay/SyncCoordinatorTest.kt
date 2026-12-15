@@ -205,6 +205,33 @@ class SyncCoordinatorTest {
     }
 
     @Test
+    fun aBackgroundCheckpointPushesTheOpenGameAndKeepsTheMark() {
+        val service = FakeService()
+        val relay = FakeRelay(service)
+        prepareLocal(idA, "local".toByteArray())
+        val coordinator = SyncCoordinator(worker, quitWaitMs = 2000, recreateWaitMs = 500)
+        coordinator.attach(FakeHost())
+        val session = coordinator.open { SessionSetup(titleA, SyncEngine(relay, fs, work)) }
+        val booted = AtomicBoolean(false)
+        val emu = Thread { booted.set(session.beforeBoot()) }
+        emu.start()
+        emu.join(3000)
+        assertTrue(booted.get())
+        assertEquals("tablet", service.mark)
+        relay.calls.clear()
+        File(user, "${AzaharLayout.saveDir(idA)}/main").writeBytes("played".toByteArray())
+
+        coordinator.checkpointCurrent(timeoutMs = 2000)
+
+        assertEquals(listOf("checkpoint"), relay.calls)
+        assertEquals("tablet", service.mark)
+        assertArrayEquals("played".toByteArray(), service.current!!.files["savedata/main"])
+        session.gameEnded()
+        assertTrue(session.done.await(3, TimeUnit.SECONDS))
+        assertEquals(null, service.mark)
+    }
+
+    @Test
     fun cancellingDuringPullPreventsBootAndClearsMark() {
         val service = FakeService().apply {
             pushFrom("console", mapOf("savedata/main" to "server".toByteArray()))

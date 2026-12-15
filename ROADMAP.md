@@ -4,7 +4,7 @@ From `SPEC.md` to this fork's 1.0: save-relay save sync built into Azahar on And
 
 Drafted at Spec on 2026-12-05; `SPEC.md` and the peers were approved the same day (owner ruling 2026-12-05), which added M10-M13 and their issues.
 
-Updated: 2026-12-07
+Updated: 2026-12-15
 
 features:
 - sync-link: save-relay's Android library linked into the app, pinned with a checksum, its licence shown (#2) (release: 1.0)
@@ -17,14 +17,15 @@ features:
 - ci: The fork's Android build and tests in CI (#8) (release: 1.0)
 - device-gate: The owner's round trip on the New 3DS XL and the Galaxy Tab S12+ (#9, save-relay#399) (release: 1.0)
 - design-pass: The design pass on the save-sync screens, the last stage before 1.0 (#10) (release: 1.0)
-- desktop-sync: Sync in desktop Azahar on Windows, macOS and Linux (#11, save-relay#397) (release: after-1.0)
+- desktop-sync: Sync in desktop Azahar on Windows and Linux (#11, save-relay#397) (release: after-1.0)
 
 One line per feature, in the pipeline's block format: `- <id>: <title> (release: 1.0|after-1.0)`. Every issue carries exactly one `feature:<id>` label and the milestone `1.0` or `After 1.0`.
 
 ## Milestones
 
 - **1.0:** #2-#10, #12, #15-#17 and #26-#29 (#5 is the parent of #27-#29). Done when the owner's device gate (#9) passes and the design pass's issues (#10) are built. Then save-relay's gate G12 (save-relay#399) can close.
-- **After 1.0:** #11 (desktop Azahar). Also after 1.0, outside this repo: iOS, other emulators and forks (save-relay#395), Nextcloud or Google Drive on the console (save-relay#398), and the save manager app (save-relay#403).
+- **After 1.0:** #11 (desktop Azahar). Also after 1.0, outside this repo: other emulators and forks (save-relay#395), Nextcloud or Google Drive on the console (save-relay#398), and the save manager app (save-relay#403).
+- **Not planned:** macOS and iOS (owner ruling 2026-12-15: "We'll probably never run Azahar on Maco OS or iOS"). This fork builds, checks and plans nothing for them; the macOS and iOS CI jobs run only by hand (`workflow_dispatch`).
 
 ## Stages
 
@@ -42,9 +43,8 @@ Peer code: the Tandem import (GPL-3.0, `PEERS.md`) is the base for #3's Azahar l
 
 ## Mac, PC and Linux (R04)
 
-- **1.0 is Android only** (owner ruling 2026-12-05). Our delta touches only `src/android/`; upstream's desktop builds (Windows, macOS, Linux) and its libretro core keep building from upstream's own CI unchanged, with no sync in them.
-- **After 1.0:** desktop Azahar sync (#11) in the Qt front end (`src/citra_qt/`) on Windows, macOS and Linux (including SteamOS), linking save-relay's desktop library; the user folder differs per OS and per package (native, Flatpak, AppImage), which save-relay#393's layout map lists.
-- iOS: after 1.0, and only if an Azahar iOS front end exists to fork.
+- **1.0 is Android only** (owner ruling 2026-12-05). Our delta touches only `src/android/`; upstream's desktop builds (Windows, Linux) and its libretro core keep building from upstream's own CI unchanged, with no sync in them; the macOS and iOS jobs run only by hand (#48).
+- **After 1.0:** desktop Azahar sync (#11) in the Qt front end (`src/citra_qt/`) on Windows and Linux (including SteamOS), linking save-relay's desktop library; the user folder differs per OS and per package (native, Flatpak, AppImage), which save-relay#393's layout map lists.
 
 ## Risks
 

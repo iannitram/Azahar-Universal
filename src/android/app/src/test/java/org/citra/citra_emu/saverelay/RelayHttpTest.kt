@@ -224,4 +224,31 @@ class RelayHttpTest {
         // save-relay asked for gzip itself, so the bytes come back as the server sent them.
         assertEquals("raw", String(gz!!.body))
     }
+
+    @Test
+    fun a408WithoutRetryAfterReachesTheCallerAndIsNotSentAgain() {
+        server.enqueue(MockResponse().setResponseCode(408).setBody("too slow"))
+        server.enqueue(MockResponse().setResponseCode(201).setBody("second"))
+
+        val answer = http.send("MOVE", url("/dav/a"), "Destination: " + url("/dav/b"), ByteArray(0), 0)
+
+        assertEquals(408, answer!!.status)
+        assertEquals("too slow", String(answer.body))
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun a503WithRetryAfterZeroReachesTheCallerAndIsNotSentAgain() {
+        server.enqueue(
+            MockResponse().setResponseCode(503).setHeader("Retry-After", "0").setBody("busy")
+        )
+        server.enqueue(MockResponse().setResponseCode(201).setBody("second"))
+
+        val answer = http.send("PUT", url("/dav/a"), null, "data".toByteArray(), 0)
+
+        assertEquals(503, answer!!.status)
+        assertEquals("busy", String(answer.body))
+        assertTrue(answer.headers, answer.headers.contains("Retry-After: 0"))
+        assertEquals(1, server.requestCount)
+    }
 }

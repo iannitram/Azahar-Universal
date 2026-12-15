@@ -87,6 +87,7 @@ class SyncCoordinatorTest {
         val notices = CopyOnWriteArrayList<String>()
         val promptShownLatch = AtomicReference(CountDownLatch(1))
         val noticeShownLatch = AtomicReference(CountDownLatch(1))
+        private val savingShownLatch = AtomicReference(CountDownLatch(1))
 
         private var activeSelect: ((Int) -> Unit)? = null
         private var activeDismiss: (() -> Unit)? = null
@@ -98,6 +99,7 @@ class SyncCoordinatorTest {
 
         override fun showProgress(text: String) {
             progressMessages += text
+            if (text == Words.SAVING) savingShownLatch.get().countDown()
         }
 
         override fun showNotice(text: String) {
@@ -133,6 +135,13 @@ class SyncCoordinatorTest {
 
         fun resetPromptLatch() {
             promptShownLatch.set(CountDownLatch(1))
+        }
+
+        /** Waits until a session shows the saving line (it does so once queued behind another). */
+        fun awaitSaving(): Boolean = savingShownLatch.get().await(3, TimeUnit.SECONDS)
+
+        fun resetSavingLatch() {
+            savingShownLatch.set(CountDownLatch(1))
         }
     }
 
@@ -193,6 +202,33 @@ class SyncCoordinatorTest {
         assertTrue(emuDone2.await(3, TimeUnit.SECONDS))
         assertFalse(boot2.get())
         assertTrue(host.closed)
+    }
+
+    @Test
+    fun aBackgroundCheckpointPushesTheOpenGameAndKeepsTheMark() {
+        val service = FakeService()
+        val relay = FakeRelay(service)
+        prepareLocal(idA, "local".toByteArray())
+        val coordinator = SyncCoordinator(worker, quitWaitMs = 2000, recreateWaitMs = 500)
+        coordinator.attach(FakeHost())
+        val session = coordinator.open { SessionSetup(titleA, SyncEngine(relay, fs, work)) }
+        val booted = AtomicBoolean(false)
+        val emu = Thread { booted.set(session.beforeBoot()) }
+        emu.start()
+        emu.join(3000)
+        assertTrue(booted.get())
+        assertEquals("tablet", service.mark)
+        relay.calls.clear()
+        File(user, "${AzaharLayout.saveDir(idA)}/main").writeBytes("played".toByteArray())
+
+        coordinator.checkpointCurrent(timeoutMs = 2000)
+
+        assertEquals(listOf("checkpoint"), relay.calls)
+        assertEquals("tablet", service.mark)
+        assertArrayEquals("played".toByteArray(), service.current!!.files["savedata/main"])
+        session.gameEnded()
+        assertTrue(session.done.await(3, TimeUnit.SECONDS))
+        assertEquals(null, service.mark)
     }
 
     @Test
@@ -585,7 +621,7 @@ class SyncCoordinatorTest {
             sessionB.gameEnded()
             emuB.countDown()
         }.start()
-        Thread.sleep(40)
+        assertTrue(host.awaitSaving())
 
         // Second switch B -> C before B boots: C's pull must still wait for A's quit push.
         coordinator.cancelCurrent()
@@ -660,7 +696,7 @@ class SyncCoordinatorTest {
             sessionB.gameEnded()
             emuB.countDown()
         }.start()
-        Thread.sleep(40)
+        assertTrue(host.awaitSaving())
 
         coordinator.cancelCurrent()
         coordinator.awaitQuit(timeoutMs = 20)
@@ -693,12 +729,13 @@ class SyncCoordinatorTest {
             SessionSetup(titleB, SyncEngine(FakeRelay(serviceB), fs, work))
         }
         val emuB2 = CountDownLatch(1)
+        host.resetSavingLatch()
         Thread {
             sessionB2.beforeBoot()
             sessionB2.gameEnded()
             emuB2.countDown()
         }.start()
-        Thread.sleep(40)
+        assertTrue(host.awaitSaving())
 
         coordinator.cancelCurrent()
         val waited2 = AtomicInteger(0)
@@ -713,6 +750,144 @@ class SyncCoordinatorTest {
         assertTrue(emuB2.await(3, TimeUnit.SECONDS))
         assertEquals(1, waited2.get())
         assertEquals(0L, sessionA2.done.count)
+    }
+
+    @Test
+    fun unstartedMiddleSessionIsCancelledWithoutWaitingOrPulling() {
+        val serviceA = FakeService()
+        val serviceB = FakeService()
+        prepareLocal(idA, "game a".toByteArray())
+        prepareLocal(idB, "game b".toByteArray())
+
+        val quitStarted = CountDownLatch(1)
+        val releaseQuitA = CountDownLatch(1)
+        val innerA = FakeRelay(serviceA)
+        val relayA = object : RelayClient by innerA {
+            override fun push(manifestJson: String, savesDir: String, resolve: String?): String {
+                quitStarted.countDown()
+                releaseQuitA.await(5, TimeUnit.SECONDS)
+                return innerA.push(manifestJson, savesDir, resolve)
+            }
+        }
+        val pullsB = AtomicInteger(0)
+        val innerB = FakeRelay(serviceB)
+        val relayB = object : RelayClient by innerB {
+            override fun pull(manifestJson: String, savesDir: String, resolve: String?): String {
+                pullsB.incrementAndGet()
+                return innerB.pull(manifestJson, savesDir, resolve)
+            }
+        }
+
+        val coordinator = SyncCoordinator(worker, quitWaitMs = 20, recreateWaitMs = 500)
+        coordinator.attach(FakeHost())
+
+        val sessionA = coordinator.open { SessionSetup(titleA, SyncEngine(relayA, fs, work)) }
+        assertTrue(sessionA.beforeBoot())
+        sessionA.gameEnded()
+        assertTrue(quitStarted.await(3, TimeUnit.SECONDS))
+
+        // B is stopped before it ever starts: it neither waits for A nor pulls.
+        val sessionB = coordinator.open { SessionSetup(titleB, SyncEngine(relayB, fs, work)) }
+        sessionB.cancel()
+        assertEquals(0L, sessionB.done.count)
+        assertFalse(sessionB.beforeBoot())
+        assertEquals(0, pullsB.get())
+
+        releaseQuitA.countDown()
+        coordinator.awaitQuit(timeoutMs = 3000)
+        assertEquals(0L, sessionA.done.count)
+        assertEquals(0, pullsB.get())
+    }
+
+    @Test
+    fun interruptWhileWaitingForAnEarlierQuitStopsBootWithoutPulling() {
+        val serviceA = FakeService()
+        val serviceB = FakeService()
+        prepareLocal(idA, "game a".toByteArray())
+        prepareLocal(idB, "game b".toByteArray())
+
+        val quitStarted = CountDownLatch(1)
+        val releaseQuitA = CountDownLatch(1)
+        val innerA = FakeRelay(serviceA)
+        val relayA = object : RelayClient by innerA {
+            override fun push(manifestJson: String, savesDir: String, resolve: String?): String {
+                quitStarted.countDown()
+                releaseQuitA.await(5, TimeUnit.SECONDS)
+                return innerA.push(manifestJson, savesDir, resolve)
+            }
+        }
+        val pullsB = AtomicInteger(0)
+        val innerB = FakeRelay(serviceB)
+        val relayB = object : RelayClient by innerB {
+            override fun pull(manifestJson: String, savesDir: String, resolve: String?): String {
+                pullsB.incrementAndGet()
+                return innerB.pull(manifestJson, savesDir, resolve)
+            }
+        }
+
+        val host = FakeHost()
+        val coordinator = SyncCoordinator(worker, quitWaitMs = 20, recreateWaitMs = 500)
+        coordinator.attach(host)
+
+        val sessionA = coordinator.open { SessionSetup(titleA, SyncEngine(relayA, fs, work)) }
+        assertTrue(sessionA.beforeBoot())
+        sessionA.gameEnded()
+        assertTrue(quitStarted.await(3, TimeUnit.SECONDS))
+
+        val sessionB = coordinator.open { SessionSetup(titleB, SyncEngine(relayB, fs, work)) }
+        val bootB = AtomicReference<Boolean>()
+        val flagAfterBoot = AtomicBoolean(false)
+        val emuB = CountDownLatch(1)
+        val threadB = Thread {
+            bootB.set(sessionB.beforeBoot())
+            flagAfterBoot.set(Thread.currentThread().isInterrupted)
+            sessionB.gameEnded()
+            emuB.countDown()
+        }
+        threadB.start()
+        assertTrue(host.awaitSaving())
+        threadB.interrupt()
+
+        assertTrue(emuB.await(3, TimeUnit.SECONDS))
+        assertFalse(bootB.get())
+        assertTrue(flagAfterBoot.get())
+        assertEquals(0, pullsB.get())
+
+        releaseQuitA.countDown()
+        coordinator.awaitQuit(timeoutMs = 3000)
+        assertEquals(0L, sessionA.done.count)
+    }
+
+    @Test
+    fun cancelBeforeTheWorkerRunsSkipsThePullAndTheSetup() {
+        val blocker = CountDownLatch(1)
+        worker.submit { blocker.await(5, TimeUnit.SECONDS) }
+        val prepared = AtomicBoolean(false)
+        val coordinator = SyncCoordinator(worker, quitWaitMs = 20, recreateWaitMs = 500)
+        coordinator.attach(FakeHost())
+
+        val session = coordinator.open {
+            prepared.set(true)
+            SessionSetup(titleA, SyncEngine(FakeRelay(FakeService()), fs, work))
+        }
+        val boot = AtomicReference<Boolean>()
+        val emu = CountDownLatch(1)
+        Thread {
+            boot.set(session.beforeBoot())
+            session.gameEnded()
+            emu.countDown()
+        }.start()
+
+        // beforeBoot has passed its checks and queued its launch behind the blocker.
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
+        while (!session.started && System.nanoTime() < deadline) Thread.sleep(1)
+        assertTrue(session.started)
+        session.cancel()
+        blocker.countDown()
+
+        assertTrue(emu.await(3, TimeUnit.SECONDS))
+        assertFalse(boot.get())
+        assertFalse(prepared.get())
     }
 
     @Test

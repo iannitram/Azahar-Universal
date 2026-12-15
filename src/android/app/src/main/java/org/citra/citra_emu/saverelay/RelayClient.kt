@@ -30,6 +30,15 @@ interface RelayClient {
     /** A push that keeps this device's open-elsewhere mark (the background checkpoint, #12). */
     fun checkpoint(manifestJson: String, savesDir: String, resolve: String?): String
     fun status(manifestJson: String, savesDir: String): String
+
+    /** save-relay's `history` for the relay game [game]: its entries, newest first (#6). */
+    fun history(game: String): String
+
+    /**
+     * save-relay's `restore`: history entry [entry] becomes the newest save and is written into
+     * [savesDir]; save-relay keeps the replaced save as a backup (#6).
+     */
+    fun restore(manifestJson: String, savesDir: String, entry: String): String
 }
 
 /** One side of a sync as save-relay reports it: who, when (RFC 3339), and the revision. */

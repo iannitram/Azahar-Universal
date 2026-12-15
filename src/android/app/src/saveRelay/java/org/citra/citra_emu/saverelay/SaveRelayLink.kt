@@ -33,6 +33,11 @@ class SaveRelayLink(context: Context) : RelayClient {
     override fun status(manifestJson: String, savesDir: String): String =
         relay.status(manifestJson, savesDir)
 
+    override fun history(game: String): String = relay.history(game)
+
+    override fun restore(manifestJson: String, savesDir: String, entry: String): String =
+        relay.restore(manifestJson, savesDir, entry)
+
     companion object {
         private var instance: SaveRelay? = null
 

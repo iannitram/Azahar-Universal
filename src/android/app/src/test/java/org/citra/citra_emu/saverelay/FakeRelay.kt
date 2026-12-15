@@ -229,6 +229,11 @@ class FakePrompter(
     var heldAsked = 0
     var conflictAsked = 0
 
+    /** Set to simulate the person stopping the game during the sync. */
+    var cancelled = false
+
+    override val isCancelled: Boolean get() = cancelled
+
     /** Run when the held question is asked, before it is answered (another device quitting). */
     var onHeld: () -> Unit = {}
 

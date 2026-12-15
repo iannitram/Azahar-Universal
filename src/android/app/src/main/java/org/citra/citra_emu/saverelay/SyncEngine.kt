@@ -29,6 +29,9 @@ enum class ConflictChoice { KEEP_SERVER, KEEP_LOCAL, CANCEL }
  * the person answers, and are never called on the main thread.
  */
 interface SyncPrompter {
+    /** True once the person has stopped the game; the sync then skips work they no longer need. */
+    val isCancelled: Boolean get() = false
+
     /** A line on the "syncing" screen; an empty string clears it. */
     fun progress(text: String)
 
@@ -184,6 +187,11 @@ class SyncEngine(
                         return LaunchResult(true, true, "conflict_again")
                     }
                     if (answer.local?.revision == null) {
+                        if (ui.isCancelled) {
+                            // Stopped during the first pull: skip the resolving pull and apply.
+                            // The quit push still runs and clears the mark that pull wrote.
+                            return LaunchResult(false, true, "cancelled_first_sync")
+                        }
                         // First sync of this title on this device: the service's copy wins and
                         // this device's goes to the backups (PM ruling, #6).
                         firstSync = true

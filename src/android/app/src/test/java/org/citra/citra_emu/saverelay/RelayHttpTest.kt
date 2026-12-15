@@ -232,7 +232,13 @@ class RelayHttpTest {
         server.enqueue(MockResponse().setResponseCode(408).setBody("too slow"))
         server.enqueue(MockResponse().setResponseCode(201).setBody("second"))
 
-        val answer = http.send("MOVE", url("/dav/a"), "Destination: " + url("/dav/b"), ByteArray(0), 0)
+        val answer = http.send(
+            "MOVE",
+            url("/dav/a"),
+            "Destination: " + url("/dav/b"),
+            ByteArray(0),
+            0
+        )
 
         assertEquals(408, answer!!.status)
         assertEquals("too slow", String(answer.body))

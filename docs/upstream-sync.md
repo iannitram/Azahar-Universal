@@ -61,6 +61,7 @@ Items marked "once #N lands" are not on `master` yet. Drop the mark when the PR 
 **CI (#8)**, once #20 lands:
 - `.github/workflows/android-fork.yml`: the fork's own Android build. Fork-only file; upstream never touches it.
 - `.github/workflows/stale.yml`: the guard line `if: ${{ github.repository == 'azahar-emu/azahar' }}` on the `stale-issues` job. The rest of the file is upstream's.
+- `.github/workflows/build.yml` and `libretro.yml`: a one-line `if: ${{ github.event_name == 'workflow_dispatch' }}` under each of the jobs `macos` (build.yml) and `libretro-macos`, `libretro-ios`, `libretro-tvos` (libretro.yml), plus `workflow_dispatch:` in build.yml's `on:` block (#48, owner ruling 2026-12-15). Disabled upstream jobs: those four. When upstream edits these jobs, keep upstream's body and our `if:` line.
 
 **save-relay wiring (#2)**, once #19 lands:
 - `src/android/app/save-relay.properties` (the pin) and `docs/save-relay.md`. Fork-only files.

@@ -172,6 +172,7 @@ jobs:
             ./*.zip
           sbom-path: libretro-windows.spdx.json
   libretro-macos:
+    if: ${{ github.event_name == 'workflow_dispatch' }} # fork: no macOS CI (owner ruling 2026-12-15, #48); run by hand
     runs-on: macos-26
     strategy:
       fail-fast: false
@@ -220,6 +221,7 @@ jobs:
           sbom-path: libretro-macos-${{ matrix.target }}.spdx.json
 
   libretro-ios:
+    if: ${{ github.event_name == 'workflow_dispatch' }} # fork: no macOS CI (owner ruling 2026-12-15, #48); run by hand
     runs-on: macos-26
     env:
       OS: ios
@@ -262,6 +264,7 @@ jobs:
           sbom-path: libretro-ios.spdx.json
 
   libretro-tvos:
+    if: ${{ github.event_name == 'workflow_dispatch' }} # fork: no macOS CI (owner ruling 2026-12-15, #48); run by hand
     runs-on: macos-26
     env:
       OS: tvos

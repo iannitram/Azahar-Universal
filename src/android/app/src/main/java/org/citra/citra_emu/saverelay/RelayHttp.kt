@@ -50,9 +50,10 @@ class RelayHttp(
         .writeTimeout(readTimeoutMs, TimeUnit.MILLISECONDS)
         .followRedirects(false)
         .followSslRedirects(false)
-        // Left on, as in Android's HttpURLConnection: a kept-alive connection the server has closed
-        // while idle is opened again instead of failing the request. Answers are never retried.
-        .retryOnConnectionFailure(true)
+        // Off: OkHttp's retry-on-failure flag also re-sends a request after an HTTP 408 (no delaying
+        // Retry-After) or a 503 with `Retry-After: 0`, so save-relay would see the second answer, and a
+        // MOVE or PUT could reach the server twice. Every answer goes back unchanged, one request each.
+        .retryOnConnectionFailure(false)
         .build()
 
     /**

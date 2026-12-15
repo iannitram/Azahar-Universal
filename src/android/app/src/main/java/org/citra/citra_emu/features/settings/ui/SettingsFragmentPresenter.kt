@@ -44,6 +44,10 @@ import org.citra.citra_emu.features.settings.model.view.SubmenuSetting
 import org.citra.citra_emu.features.settings.model.view.SwitchSetting
 import org.citra.citra_emu.features.settings.utils.SettingsFile
 import org.citra.citra_emu.fragments.ResetSettingsDialogFragment
+import org.citra.citra_emu.saverelay.SaveSync
+import org.citra.citra_emu.saverelay.SaveSyncAccount
+import org.citra.citra_emu.saverelay.SaveSyncScreen
+import org.citra.citra_emu.saverelay.SyncService
 import org.citra.citra_emu.utils.BirthdayMonth
 import org.citra.citra_emu.utils.BuildUtil
 import org.citra.citra_emu.utils.GraphicsUtil
@@ -116,6 +120,8 @@ class SettingsFragmentPresenter(
             CitraSettings.SECTION_LAYOUT -> addLayoutSettings(sl)
 
             CitraSettings.SECTION_NETWORK -> addNetworkSettings(sl)
+
+            CitraSettings.SECTION_SAVE_SYNC -> addSaveSyncSettings(sl)
 
             CitraSettings.SECTION_AUDIO -> addAudioSettings(sl)
 
@@ -216,6 +222,16 @@ class SettingsFragmentPresenter(
                     CitraSettings.SECTION_NETWORK
                 )
             )
+            if (SaveSync.isLinked) {
+                add(
+                    SubmenuSetting(
+                        R.string.save_sync,
+                        0,
+                        R.drawable.ic_network,
+                        CitraSettings.SECTION_SAVE_SYNC
+                    )
+                )
+            }
             add(
                 SubmenuSetting(
                     R.string.preferences_audio,
@@ -1784,6 +1800,130 @@ class SettingsFragmentPresenter(
                     IntSetting.PORTRAIT_BOTTOM_HEIGHT.defaultValue.toFloat()
                 )
             )
+        }
+    }
+
+    /** The Save sync screen (#27): a sign-in is waiting for the browser. */
+    private var saveSyncBusy = false
+
+    /** The last sign-in or sign-out's plain-words note, shown until the next step. */
+    private var saveSyncNote: String? = null
+
+    private fun addSaveSyncSettings(sl: ArrayList<SettingsItem>) {
+        val account = SaveSyncScreen.account(settingsActivity) ?: return
+        val signedIn = account.current().signedIn
+        val accountLine = when {
+            signedIn == null -> settingsActivity.getString(R.string.save_sync_not_signed_in)
+            signedIn.account.isEmpty() -> settingsActivity.getString(R.string.save_sync_signed_in)
+            else -> settingsActivity.getString(R.string.save_sync_signed_in_as, signedIn.account)
+        }
+        val dropboxLine = when {
+            saveSyncBusy -> settingsActivity.getString(R.string.save_sync_waiting)
+            signedIn?.service == SyncService.DROPBOX -> accountLine
+            else -> settingsActivity.getString(R.string.save_sync_not_signed_in)
+        }
+        sl.apply {
+            add(
+                RunnableSetting(
+                    R.string.save_sync_dropbox,
+                    0,
+                    false,
+                    0,
+                    {
+                        if (signedIn == null && !saveSyncBusy) {
+                            startSaveSyncSignIn(account, SyncService.DROPBOX)
+                        }
+                    },
+                    { dropboxLine }
+                )
+            )
+            add(
+                RunnableSetting(
+                    R.string.save_sync_google_drive,
+                    0,
+                    false,
+                    0,
+                    {},
+                    { settingsActivity.getString(R.string.save_sync_not_available) }
+                ).apply {
+                    isEnabled = false
+                    disabledMessage = R.string.save_sync_not_available
+                }
+            )
+            add(
+                RunnableSetting(
+                    R.string.save_sync_nextcloud,
+                    0,
+                    false,
+                    0,
+                    {},
+                    { settingsActivity.getString(R.string.save_sync_not_available) }
+                ).apply {
+                    isEnabled = false
+                    disabledMessage = R.string.save_sync_not_available
+                }
+            )
+            if (saveSyncBusy) {
+                add(
+                    RunnableSetting(
+                        R.string.save_sync_cancel_sign_in,
+                        0,
+                        false,
+                        0,
+                        { account.cancelSignIn() }
+                    )
+                )
+            } else if (signedIn != null) {
+                add(
+                    RunnableSetting(
+                        R.string.save_sync_sign_out,
+                        R.string.save_sync_sign_out_description,
+                        false,
+                        0,
+                        { startSaveSyncSignOut(account) }
+                    )
+                )
+            }
+            saveSyncNote?.let { note ->
+                add(
+                    RunnableSetting(
+                        R.string.save_sync_last_step,
+                        0,
+                        false,
+                        0,
+                        {},
+                        { note }
+                    )
+                )
+            }
+        }
+    }
+
+    private fun startSaveSyncSignIn(account: SaveSyncAccount, service: SyncService) {
+        saveSyncBusy = true
+        saveSyncNote = null
+        loadSettingsList()
+        SaveSyncScreen.run(
+            settingsActivity,
+            {
+                account.signIn(service) { url ->
+                    settingsActivity.runOnUiThread {
+                        SaveSyncScreen.openPage(settingsActivity, url)
+                    }
+                }
+            }
+        ) { screen ->
+            saveSyncBusy = false
+            saveSyncNote = screen.note
+            loadSettingsList()
+        }
+    }
+
+    private fun startSaveSyncSignOut(account: SaveSyncAccount) {
+        saveSyncNote = null
+        SaveSyncScreen.run(settingsActivity, { account.signOut() }) { screen ->
+            saveSyncNote = screen.note
+            loadSettingsList()
         }
     }
 

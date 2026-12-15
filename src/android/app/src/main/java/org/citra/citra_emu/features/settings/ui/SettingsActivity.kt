@@ -26,6 +26,7 @@ import org.citra.citra_emu.databinding.ActivitySettingsBinding
 import org.citra.citra_emu.features.settings.model.CitraSettings
 import org.citra.citra_emu.features.settings.model.SettingsViewModel
 import org.citra.citra_emu.features.settings.utils.SettingsFile
+import org.citra.citra_emu.saverelay.SaveSyncScreen
 import org.citra.citra_emu.utils.InsetsHelper
 import org.citra.citra_emu.utils.RefreshRateUtil
 import org.citra.citra_emu.utils.SystemSaveGame
@@ -122,11 +123,14 @@ class SettingsActivity :
     override fun onPause() {
         super.onPause()
         presenter.onPause()
+        // A Save sync sign-in waits for the browser to hand the settings screen back (#27).
+        SaveSyncScreen.setForeground(false)
     }
 
     override fun onResume() {
         super.onResume()
         presenter.onResume()
+        SaveSyncScreen.setForeground(true)
     }
 
     override fun onStart() {

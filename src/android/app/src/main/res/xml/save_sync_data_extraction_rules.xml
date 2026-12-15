@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright 2026 Azahar-Universal contributors. Licensed under GPLv3 or any later version. -->
+<!-- The save-relay credentials belong to this device: keep them out of cloud backup and transfer (docs/android.md, "Credentials"). -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="file" path="save-relay-credentials"/>
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="file" path="save-relay-credentials"/>
+    </device-transfer>
+</data-extraction-rules>

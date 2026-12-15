@@ -76,7 +76,8 @@ data class PushResult(val done: Boolean, val outcome: String)
  *
  * A title's first sync on this device (no sync history in save-relay for it) prefers the
  * service's copy and keeps this device's as a backup (PM ruling on #6, 2026-12-05). Later
- * conflicts are asked ([SyncPrompter.askConflict]) until #6 makes newest-wins automatic.
+ * conflicts are asked ([SyncPrompter.askConflict]) under [ConflictRule.ASK], the default; the
+ * app runs [ConflictRule.NEWEST_WINS] (#6): the newer copy is kept and the other stays a backup.
  *
  * Calls are not thread-safe: the app runs them one at a time on one worker (`SaveSync`).
  */
@@ -84,7 +85,9 @@ class SyncEngine(
     private val relay: RelayClient,
     private val fs: SaveFs,
     private val workDir: File,
-    private val log: (String) -> Unit = {}
+    private val log: (String) -> Unit = {},
+    /** How a conflict is settled: asked (the default, #4) or the newer copy wins (#6). */
+    private val conflicts: ConflictRule = ConflictRule.ASK
 ) {
     fun titleDir(title: SyncTitle): File = File(workDir, title.titleId)
 
@@ -207,16 +210,24 @@ class SyncEngine(
                         resolve = KEEP_SERVER
                         continue
                     }
-                    resolve = when (ui.askConflict(title.name, answer.server, answer.local)) {
-                        ConflictChoice.KEEP_SERVER -> KEEP_SERVER
+                    resolve = when (conflicts) {
+                        // #6: the newer copy is kept, the other one stays in save-relay's backups.
+                        ConflictRule.NEWEST_WINS -> Conflict.resolve(answer.server, answer.local)
+                            .also { ui.notice(Words.conflictKept(title.name, it == KEEP_LOCAL)) }
 
-                        ConflictChoice.KEEP_LOCAL -> KEEP_LOCAL
+                        ConflictRule.ASK -> when (
+                            ui.askConflict(title.name, answer.server, answer.local)
+                        ) {
+                            ConflictChoice.KEEP_SERVER -> KEEP_SERVER
 
-                        ConflictChoice.CANCEL -> return LaunchResult(
-                            false,
-                            false,
-                            "conflict_cancel"
-                        )
+                            ConflictChoice.KEEP_LOCAL -> KEEP_LOCAL
+
+                            ConflictChoice.CANCEL -> return LaunchResult(
+                                false,
+                                false,
+                                "conflict_cancel"
+                            )
+                        }
                     }
                 }
 
@@ -315,6 +326,38 @@ class SyncEngine(
         return LaunchResult(boot = true, pushAtQuit = true, outcome = "not_started_yet")
     }
 
+    /** The title's backups, newest first, for the game's menu (#6); null when they cannot be read. */
+    fun backups(title: SyncTitle): List<Backup>? = try {
+        BackupList.parse(relay.history(AzaharLayout.relayGame(title.titleId)))
+    } catch (e: Exception) {
+        log("history failed: ${e.javaClass.simpleName}")
+        null
+    }
+
+    /**
+     * Puts backup [entry] back as the title's newest save (#6): the save set is staged as a launch
+     * would stage it, save-relay's `restore` replaces it (keeping the replaced save, and unsynced
+     * local changes, as backups), and the restored files are written back like a pull's. False
+     * when save-relay refused or the save could not be written; the save here is then unchanged.
+     */
+    fun restoreBackup(title: SyncTitle, entry: String, ui: SyncPrompter): Boolean {
+        val answer = try {
+            tidy(title)
+            stage(title)
+            RelayAnswer.parse(relay.restore(title.manifestJson, savesDir(title).path, entry))
+        } catch (e: Exception) {
+            log("restore failed: ${e.javaClass.simpleName}")
+            RelayAnswer(ok = false, errorCode = "io")
+        }
+        if (!answer.ok) {
+            ui.notice(Words.restoreFailed(title.name, answer.errorMessage))
+            return false
+        }
+        if (!apply(title, ui, firstSync = false, answer = answer)) return false
+        ui.notice(Words.restored(title.name))
+        return true
+    }
+
     private fun inert() = LaunchResult(boot = true, pushAtQuit = false, outcome = "not_set_up")
 
     private fun failed(title: SyncTitle, ui: SyncPrompter, answer: RelayAnswer): LaunchResult {
@@ -330,7 +373,12 @@ class SyncEngine(
     }
 
     /** Writes what the pull put in the staged copy into the user folder, whole or not at all. */
-    private fun apply(title: SyncTitle, ui: SyncPrompter, firstSync: Boolean, answer: RelayAnswer) {
+    private fun apply(
+        title: SyncTitle,
+        ui: SyncPrompter,
+        firstSync: Boolean,
+        answer: RelayAnswer
+    ): Boolean {
         try {
             val incoming = stagedFiles(savesDir(title))
             incoming.forEach { AzaharLayout.requireSafeRelative(it.path) }
@@ -355,12 +403,14 @@ class SyncEngine(
             )
             if (firstSync) ui.notice(Words.firstSync(title.name, answer.server?.device))
             result.note(title.name)?.let { ui.notice(it) }
+            return true
         } catch (e: SaveNotFormattedException) {
             ui.notice(Words.startOnceFirst(title.name))
         } catch (e: Exception) {
             log("write failed: ${e.javaClass.simpleName}")
             ui.notice(Words.notWritten(title.name))
         }
+        return false
     }
 
     /** Copies the title's save set out of the user folder into [savesDir], replacing it. */
@@ -449,4 +499,27 @@ object Words {
 
     fun couldNotRead(game: String) =
         "Couldn't read $game's save folder, so it was not synced. It starts on the save on this device."
+
+    fun conflictKept(game: String, keptLocal: Boolean): String {
+        val newer = if (keptLocal) "this device" else "the service"
+        val older = if (keptLocal) "the service" else "this device"
+        return "Both changed: $game's save from $newer is newer, so it is kept. " +
+            "The save from $older is kept as a backup."
+    }
+
+    fun restored(game: String) =
+        "Restored $game's backup. The save it replaced is kept as a backup."
+
+    fun restoreFailed(game: String, why: String?): String {
+        val detail = why?.takeIf { it.isNotBlank() }?.let { ": $it" } ?: "."
+        return "Couldn't restore $game's backup$detail The save on this device is unchanged."
+    }
+
+    fun restoreAsk(game: String, backup: String) =
+        "Restore $game's save from $backup? The save on this device is replaced, and the one " +
+            "it replaces is kept as a backup."
+
+    fun backupsFailed(game: String) = "Couldn't read $game's backups."
+
+    fun noBackups(game: String) = "$game has no backups yet."
 }

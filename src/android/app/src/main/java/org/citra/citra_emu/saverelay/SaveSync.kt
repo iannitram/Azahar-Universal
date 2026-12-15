@@ -139,31 +139,76 @@ object SaveSync {
             coordinator.openNone()
             return null
         }
-        val titleId = try {
-            AzaharLayout.titleId(game.titleId)
-        } catch (e: LayoutException) {
+        if (!hasTitleId(game)) {
             coordinator.openNone()
             return null
         }
-        val name = game.title
-        val gamePath = game.path
         val inner = coordinator.open {
-            val r = relay(context) ?: return@open null
-            val storageInfo = ExheaderReader.storageInfo(gamePath)
-            val t = SyncTitle(
-                titleId,
-                name,
-                ExtdataIds.choose(titleId, storageInfo),
-                exheaderRead = storageInfo != null
-            )
-            val e = SyncEngine(
-                r,
-                DocumentsSaveFs(context.contentResolver, PermissionsHandler.citraDirectory),
-                paths(context).work
-            ) { log(it) }
+            val (t, e) = titleAndEngine(context, game) ?: return@open null
             SessionSetup(t, e)
         }
         return Session(inner)
+    }
+
+    /** True when the game has a 3DS title id, so it has saves to back up (homebrew has none). */
+    private fun hasTitleId(game: Game): Boolean = try {
+        AzaharLayout.titleId(game.titleId)
+        true
+    } catch (e: LayoutException) {
+        false
+    }
+
+    /** The title and the engine that syncs it, the same for a launch and the backups menu (#6). */
+    private fun titleAndEngine(context: Context, game: Game): Pair<SyncTitle, SyncEngine>? {
+        val r = relay(context) ?: return null
+        val titleId = AzaharLayout.titleId(game.titleId)
+        val storageInfo = ExheaderReader.storageInfo(game.path)
+        val t = SyncTitle(
+            titleId,
+            game.title,
+            ExtdataIds.choose(titleId, storageInfo),
+            exheaderRead = storageInfo != null
+        )
+        val e = SyncEngine(
+            r,
+            DocumentsSaveFs(context.contentResolver, PermissionsHandler.citraDirectory),
+            paths(context).work,
+            { log(it) },
+            ConflictRule.NEWEST_WINS
+        )
+        return t to e
+    }
+
+    /** True when the game's menu should offer its save backups: signed in and a 3DS title. */
+    fun canShowBackups(context: Context, game: Game): Boolean =
+        isSignedIn(context) && hasTitleId(game)
+
+    /** The game's backups, newest first, for the menu; [done] runs on the main thread. */
+    fun listBackups(game: Game, done: (List<Backup>?) -> Unit) {
+        val context = CitraApplication.appContext
+        worker.execute {
+            val list = try {
+                titleAndEngine(context, game)?.let { (t, e) -> e.backups(t) }
+            } catch (e: Exception) {
+                log("backups failed: ${e.javaClass.simpleName}")
+                null
+            }
+            mainHandler.post { done(list) }
+        }
+    }
+
+    /** Restores one of the game's backups (#6); the menu's notices show as toasts. */
+    fun restoreBackup(game: Game, entry: String) {
+        val context = CitraApplication.appContext
+        worker.execute {
+            try {
+                val ui = BackupPrompter { toast(it) }
+                titleAndEngine(context, game)?.let { (t, e) -> e.restoreBackup(t, entry, ui) }
+            } catch (e: Exception) {
+                log("restore failed: ${e.javaClass.simpleName}")
+                toast(Words.restoreFailed(game.title, null))
+            }
+        }
     }
 
     /** Cancels any active sync session before stopping or destroying the activity. */
@@ -300,4 +345,16 @@ object SaveSync {
             }
         }
     }
+}
+
+/** The backups restore (#6) shows notices; it never asks, so it declines each question. */
+private class BackupPrompter(private val show: (String) -> Unit) : SyncPrompter {
+    override fun progress(text: String) = Unit
+
+    override fun notice(text: String) = show(text)
+
+    override fun askHeld(gameName: String, device: String, since: String) = HeldChoice.CANCEL
+
+    override fun askConflict(gameName: String, server: RelaySide?, local: RelaySide?) =
+        ConflictChoice.CANCEL
 }

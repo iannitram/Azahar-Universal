@@ -33,7 +33,8 @@ class FakeService {
     /** The injectable clock: seconds since the epoch, moved on by the tests. */
     var now = 1_800_000_000L
 
-    fun stamp(t: Long) = "t$t"
+    /** RFC 3339 UTC, as save-relay reports times (newest-wins compares them). */
+    fun stamp(t: Long): String = java.time.Instant.ofEpochSecond(t).toString()
 
     /** Another device's push, as the console app makes one. */
     fun pushFrom(device: String, files: Map<String, ByteArray>) {
@@ -58,6 +59,59 @@ class FakeRelay(val service: FakeService, val device: String = "tablet") : Relay
 
     /** When set, every call answers this error code. */
     var failWith: String? = null
+
+    /** When set, the local save's time in a conflict answer (default: the service's clock). */
+    var localSavedAt: Long? = null
+
+    /**
+     * save-relay's `history`: entry "current" then "b<i>" for each backup, newest first. Backups
+     * are the service's older revisions (a conflict's loser, a push's replaced save).
+     */
+    override fun history(game: String): String {
+        calls += "history"
+        failWith?.let { return error("history", it) }
+        fun row(name: String, r: FakeService.Revision, current: Boolean) =
+            """{"entry":"$name","device":"${r.device}","time":"${service.stamp(r.time)}",""" +
+                """"current":$current,"card":null}"""
+        val rows = listOfNotNull(service.current?.let { row("current", it, true) }) +
+            service.backups.indices.reversed().map { row("b$it", service.backups[it], false) }
+        return """{"ok":true,"command":"history","data":{"game":"$game","current":""" +
+            """${if (service.current != null) "\"current\"" else "null"},"entries":[""" +
+            rows.joinToString(",") + "]}}"
+    }
+
+    /**
+     * save-relay's `restore`: backup "b<i>" becomes the service's newest revision and is written
+     * into [savesDir]. The replaced save goes to the backups, and unsynced local changes first.
+     */
+    override fun restore(manifestJson: String, savesDir: String, entry: String): String {
+        calls += "restore"
+        failWith?.let { return error("restore", it) }
+        val index = entry.takeIf { it.startsWith("b") }?.drop(1)?.toIntOrNull()
+            ?.takeIf { it in service.backups.indices }
+            ?: return error("restore", "not_found")
+        val dir = File(savesDir)
+        val local = scan(dir)
+        var backup: String? = null
+        if (!same(local, last?.second ?: emptyMap())) {
+            service.backups += FakeService.Revision(0, device, ++service.now, local)
+            backup = "b${service.backups.lastIndex}"
+        }
+        val chosen = service.backups.removeAt(index)
+        val number = (service.current?.number ?: 0) + 1
+        service.current?.let { service.backups += it }
+        service.current = FakeService.Revision(number, device, ++service.now, chosen.files)
+        dir.deleteRecursively()
+        dir.mkdirs()
+        for ((path, bytes) in chosen.files) {
+            File(dir, path).also { it.parentFile!!.mkdirs() }.writeBytes(bytes)
+        }
+        last = number to hashes(chosen.files)
+        val backupJson = backup?.let { "\"$it\"" } ?: "null"
+        return """{"ok":true,"command":"restore","data":{"game":"g","entry":"$entry",""" +
+            """"revision":$number,"new_entry":"current","backup":$backupJson,""" +
+            """"message":"fake restore"}}"""
+    }
 
     override fun pull(manifestJson: String, savesDir: String, resolve: String?): String =
         sync("pull", manifestJson, savesDir, resolve, launch = true, keepMark = true)
@@ -211,7 +265,7 @@ class FakeRelay(val service: FakeService, val device: String = "tablet") : Relay
         server: FakeService.Revision,
         local: Map<String, ByteArray>
     ): String {
-        val l = side(device, service.now, last?.first)
+        val l = side(device, localSavedAt ?: service.now, last?.first)
         val s = side(server.device, server.time, server.number)
         check(local.isNotEmpty())
         return """{"ok":true,"command":"$command","data":{"action":"conflict",""" +

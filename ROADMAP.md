@@ -43,7 +43,7 @@ Peer code: the Tandem import (GPL-3.0, `PEERS.md`) is the base for #3's Azahar l
 
 ## Mac, PC and Linux (R04)
 
-- **1.0 is Android only** (owner ruling 2026-12-05). Our delta touches only `src/android/`; upstream's desktop builds (Windows, macOS, Linux) and its libretro core keep building from upstream's own CI unchanged, with no sync in them.
+- **1.0 is Android only** (owner ruling 2026-12-05). Our delta touches only `src/android/`; upstream's desktop builds (Windows, Linux) and its libretro core keep building from upstream's own CI unchanged, with no sync in them; the macOS and iOS jobs run only by hand (#48).
 - **After 1.0:** desktop Azahar sync (#11) in the Qt front end (`src/citra_qt/`) on Windows and Linux (including SteamOS), linking save-relay's desktop library; the user folder differs per OS and per package (native, Flatpak, AppImage), which save-relay#393's layout map lists.
 
 ## Risks

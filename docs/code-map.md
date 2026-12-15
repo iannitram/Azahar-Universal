@@ -45,6 +45,7 @@ Drafted at Spec, 2026-12-05, against upstream `104e0d17c`. Refreshed 2026-12-07 
 | `src/android/app/src/test/java/org/citra/citra_emu/saverelay/` | JVM unit tests on a synthetic Azahar tree (invented title ids) and the service fakes | planned (#3, #4, #6) |
 | `.github/workflows/android-fork.yml` | the fork's Android build and unit tests, 3-day artifacts | planned (#8) |
 | `docs/save-relay.md`, `docs/upstream-sync.md`, `docs/device-gate.md` | how to bump save-relay, how to merge upstream, the owner's gate steps | `docs/save-relay.md` present (#2); the others planned (#7, #9) |
+| `src/android/app/src/debug/AndroidManifest.xml`, `src/android/app/src/debug/res/xml/network_security_config.xml` | debug builds only: cleartext HTTP allowed to `localhost` and `127.0.0.1` (no subdomains); release keeps the default | present (#41) |
 
 ## In open PRs on 2026-12-07
 

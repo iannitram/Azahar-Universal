@@ -182,9 +182,9 @@ class RelayHttpTest {
     }
 
     @Test
-    fun aKeptAliveConnectionTheServerClosedIsOpenedAgain() {
-        // The first answer keeps the connection in the pool, then the server drops it, as a web
-        // server does with an idle keep-alive connection. The next request must not fail on it.
+    fun everyRequestOpensAFreshConnectionSoAClosedOneIsNeverReused() {
+        // The server drops the connection after each answer, as a web server does with an idle
+        // keep-alive connection. A MOVE or MKCOL is not safe to resend, so no connection is reused.
         server.enqueue(
             MockResponse().setBody("first").setSocketPolicy(SocketPolicy.DISCONNECT_AT_END)
         )
@@ -195,6 +195,8 @@ class RelayHttpTest {
 
         assertNotNull(http.lastFailure ?: "no failure", again)
         assertEquals("second", String(again!!.body))
+        assertEquals(0, server.takeRequest().sequenceNumber)
+        assertEquals(0, server.takeRequest().sequenceNumber)
     }
 
     @Test

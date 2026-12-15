@@ -7,7 +7,9 @@ package org.citra.citra_emu.saverelay
 
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+import okhttp3.ConnectionPool
 import okhttp3.Headers
+import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -39,6 +41,28 @@ class RelayHttpAnswer(val status: Int, val headers: String, val body: ByteArray)
  * @param readTimeoutMs the read timeout of each request (between two reads, not the whole body).
  * @param log where a failure's one line goes, or null.
  */
+private const val HIDDEN_RETRY_AFTER = "X-Relay-Hidden-Retry-After"
+
+private val hideRetryAfter = Interceptor { chain ->
+    val response = chain.proceed(chain.request())
+    val value = response.header("Retry-After")
+    if (value == null || (response.code != 408 && response.code != 503)) {
+        response
+    } else {
+        response.newBuilder().removeHeader("Retry-After").header(HIDDEN_RETRY_AFTER, value).build()
+    }
+}
+
+private val restoreRetryAfter = Interceptor { chain ->
+    val response = chain.proceed(chain.request())
+    val value = response.header(HIDDEN_RETRY_AFTER)
+    if (value == null) {
+        response
+    } else {
+        response.newBuilder().removeHeader(HIDDEN_RETRY_AFTER).header("Retry-After", value).build()
+    }
+}
+
 class RelayHttp(
     connectTimeoutMs: Long = 20_000,
     readTimeoutMs: Long = 60_000,
@@ -51,9 +75,16 @@ class RelayHttp(
         .followRedirects(false)
         .followSslRedirects(false)
         // Off: OkHttp's retry-on-failure flag also re-sends a request after an HTTP 408 (no delaying
-        // Retry-After) or a 503 with `Retry-After: 0`, so save-relay would see the second answer, and a
-        // MOVE or PUT could reach the server twice. Every answer goes back unchanged, one request each.
+        // Retry-After), so save-relay would see the second answer, and a MOVE or PUT could reach the
+        // server twice. Every answer goes back unchanged, one request each.
         .retryOnConnectionFailure(false)
+        // No reuse of a pooled connection, which may have gone stale: OkHttp would then fail a MOVE or
+        // MKCOL it cannot safely resend. Every request opens its own connection.
+        .connectionPool(ConnectionPool(0, 1, TimeUnit.SECONDS))
+        // OkHttp re-sends after a 503 with `Retry-After: 0` whatever the flag says. The network
+        // interceptor hides that header from it, the application one puts it back for the caller.
+        .addNetworkInterceptor(hideRetryAfter)
+        .addInterceptor(restoreRetryAfter)
         .build()
 
     /**

@@ -1810,6 +1810,7 @@ class SettingsFragmentPresenter(
     private var saveSyncNote: String? = null
 
     private fun addSaveSyncSettings(sl: ArrayList<SettingsItem>) {
+        setSectionTitle(R.string.save_sync)
         val account = SaveSyncScreen.account(settingsActivity) ?: return
         val signedIn = account.current().signedIn
         val accountLine = when {

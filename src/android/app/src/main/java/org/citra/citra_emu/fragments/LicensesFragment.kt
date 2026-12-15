@@ -137,6 +137,12 @@ class LicensesFragment : Fragment() {
                 licenseLinkId = R.string.license_glslang_link_license
             ),
             License(
+                titleId = R.string.license_okhttp,
+                descriptionId = R.string.license_okhttp_description,
+                linkId = R.string.license_okhttp_link,
+                licenseLinkId = R.string.license_okhttp_link_license
+            ),
+            License(
                 R.string.license_openal,
                 R.string.license_openal_description,
                 R.string.license_openal_link,

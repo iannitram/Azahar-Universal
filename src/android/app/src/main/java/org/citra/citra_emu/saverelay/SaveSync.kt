@@ -69,6 +69,7 @@ object SaveSync {
     const val QUIT_WAIT_MS = 3000L
 
     private const val LINK_CLASS = "org.citra.citra_emu.saverelay.SaveRelayLink"
+    private const val ACCOUNT_CLASS = "org.citra.citra_emu.saverelay.SaveRelayAccount"
 
     private val worker: ExecutorService = Executors.newSingleThreadExecutor { r ->
         Thread(r, "SaveSync").apply { isDaemon = false }
@@ -109,6 +110,31 @@ object SaveSync {
         } catch (e: Throwable) {
             // No save-relay for this ABI (x86_64) or a library that failed to load.
             log("save-relay not available: ${e.javaClass.simpleName}")
+            null
+        }
+    }
+
+    private var account: AccountRelay? = null
+
+    /** Tells a sign-in in progress whether the settings screen is in front. */
+    @Synchronized
+    fun accountForeground(active: Boolean) {
+        account?.setForeground(active)
+    }
+
+    /** The sign-in screen's calls (#27), or null when this build has no save-relay. */
+    @Synchronized
+    fun accountRelay(context: Context): AccountRelay? {
+        account?.let { return it }
+        if (!isLinked) return null
+        return try {
+            (
+                Class.forName(ACCOUNT_CLASS)
+                    .getConstructor(Context::class.java)
+                    .newInstance(context.applicationContext) as AccountRelay
+                ).also { account = it }
+        } catch (e: Throwable) {
+            log("save-relay sign-in not available: ${e.javaClass.simpleName}")
             null
         }
     }

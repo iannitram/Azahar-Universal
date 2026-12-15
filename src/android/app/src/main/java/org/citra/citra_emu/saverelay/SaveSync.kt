@@ -9,6 +9,7 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.ViewModelProvider
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -122,6 +123,7 @@ object SaveSync {
     fun detach(activity: AppCompatActivity) {
         val host = synchronized(hosts) { hosts[activity] } ?: return
         coordinator.detach(host)
+        host.dismissNotices()
         if (!activity.isChangingConfigurations || activity.isFinishing) {
             synchronized(hosts) { hosts.remove(activity) }
         }
@@ -201,6 +203,9 @@ object SaveSync {
     private class AndroidHost(activity: AppCompatActivity) : SyncHost {
         private val ref = WeakReference(activity)
 
+        // Notice dialogs still showing; touched on the main thread only.
+        private val notices = mutableListOf<AlertDialog>()
+
         override val isAlive: Boolean
             get() = ref.get()?.let { !it.isFinishing && !it.isDestroyed } == true
 
@@ -226,10 +231,24 @@ object SaveSync {
         override fun showNotice(text: String) {
             val a = ref.get() ?: return
             if (a.isFinishing || a.isDestroyed) return
-            MaterialAlertDialogBuilder(a)
+            val dialog = MaterialAlertDialogBuilder(a)
                 .setMessage(text)
                 .setPositiveButton(android.R.string.ok, null)
                 .show()
+            notices += dialog
+            dialog.setOnDismissListener { notices.remove(dialog) }
+        }
+
+        /** Dismisses the notices still open, so a host going away leaves no window behind. */
+        fun dismissNotices() {
+            val open = notices.toList()
+            notices.clear()
+            open.forEach { dialog ->
+                try {
+                    if (dialog.isShowing) dialog.dismiss()
+                } catch (_: Exception) {
+                }
+            }
         }
 
         override fun showPrompt(

@@ -241,6 +241,22 @@ class SyncEngineTest {
     }
 
     @Test
+    fun cancelledDuringTheFirstPullSkipsTheResolvingPullButKeepsTheQuitPush() {
+        consoleHasPushed()
+        bootedOnce()
+        val ui = FakePrompter().apply { cancelled = true }
+
+        val launch = engine.launch(title, ui)
+
+        // Only the first pull ran: no second pull with keep-server, and nothing applied.
+        assertEquals(listOf("pull"), relay.calls)
+        assertFalse(launch.boot)
+        assertTrue(launch.pushAtQuit)
+        assertEquals("cancelled_first_sync", launch.outcome)
+        assertArrayEquals(freshSave, read("$save/main"))
+    }
+
+    @Test
     fun aGameNeverStartedHereIsNotPulledAndThePersonIsToldToStartItOnce() {
         consoleHasPushed()
         val ui = FakePrompter()

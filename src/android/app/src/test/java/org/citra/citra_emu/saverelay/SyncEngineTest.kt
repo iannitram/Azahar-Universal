@@ -278,6 +278,28 @@ class SyncEngineTest {
     }
 
     @Test
+    fun aFirstBootWithNoCloudSaveWritesTheMarkBeforeTheGameStarts() {
+        val ui = FakePrompter()
+
+        val launch = engine.launch(title, ui)
+
+        assertTrue(launch.boot)
+        assertTrue(launch.pushAtQuit)
+        assertEquals("not_started_yet", launch.outcome)
+        assertEquals("tablet", service.mark)
+        assertEquals(listOf("status", "checkpoint"), relay.calls)
+        assertTrue(ui.notices.isEmpty())
+
+        // The game boots, makes its save and quits: the quit push clears the mark.
+        bootedOnce()
+        val quit = engine.quit(title)
+        assertTrue(quit.done)
+        assertEquals("pushed", quit.outcome)
+        assertNull(service.mark)
+        assertFalse(engine.pushWaiting(title))
+    }
+
+    @Test
     fun heldAsksAndChecksAgain() {
         consoleHasPushed()
         bootedOnce()

@@ -107,7 +107,8 @@ class SyncEngine(
     /**
      * Before the game boots: brings the save on this device up to date. Always returns
      * [LaunchResult.boot] true unless the person cancelled; offline, failures and refusals start
-     * the game on this device's save with a notice (M6).
+     * the game on this device's save with a notice (M6). A title never started here with no save
+     * on the service gets its open-elsewhere mark written by a checkpoint before it boots (#31).
      */
     fun launch(title: SyncTitle, ui: SyncPrompter): LaunchResult {
         try {
@@ -277,7 +278,13 @@ class SyncEngine(
             RelayAnswer(ok = false, errorCode = "io")
         }
         if (status.notSetUp) return inert()
-        if (status.ok && status.server != null) ui.notice(Words.startOnceFirst(title.name))
+        if (status.ok && status.server != null) {
+            ui.notice(Words.startOnceFirst(title.name))
+        } else if (status.ok) {
+            // No save on the service either: a checkpoint (a push that keeps the mark) writes
+            // this device's open-elsewhere mark before the game starts (#31). Nothing is pulled.
+            if (checkpoint(title).outcome == "not_set_up") return inert()
+        }
         return LaunchResult(boot = true, pushAtQuit = true, outcome = "not_started_yet")
     }
 

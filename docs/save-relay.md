@@ -9,7 +9,7 @@
 - **Its licence and NOTICE**: in the app's Licenses screen (`res/values/licenses.xml`, `license_save_relay_*`) and as `assets/licenses/save-relay/LICENSE` and `NOTICE` in the APK, copied at build time from the checkout or the `.aar` that was linked.
 - **`BuildConfig.SAVE_RELAY_VERSION`**: the linked version, empty when the build has none.
 
-Nothing in the app calls save-relay yet; later sync-link issues do. R8 keeps `org.saverelay.**` because the JNI glue looks its methods up by name (`proguard-rules.pro`).
+The sync hooks (#4, `saverelay/SaveSync.kt`) call it through `SaveRelayLink`, a source set (`src/saveRelay/java`) compiled only when save-relay is linked; without it the hooks do nothing. R8 keeps `org.saverelay.**` because the JNI glue looks its methods up by name (`proguard-rules.pro`).
 
 Two allowances for save-relay's own code: ktlint skips `org/saverelay/` (its style is save-relay's), and in local mode `save_relay_jni.c` is compiled with `-Wno-error=incompatible-pointer-types`, because it passes `(void **)&env` to `AttachCurrentThread`, whose C prototype in the NDK takes `JNIEnv **` (harmless; to be fixed in save-relay).
 

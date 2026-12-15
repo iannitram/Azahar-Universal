@@ -1,0 +1,125 @@
+// Copyright 2026 Citra Emulator Project / Azahar Emulator Project
+// Licensed under GPLv3 or any later version
+// Refer to the LICENSE.txt file included.
+// Azahar-Universal: save-relay save sync (#4).
+
+package org.citra.citra_emu.saverelay
+
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.longOrNull
+
+/**
+ * The save-relay calls the sync hooks make, as save-relay's C interface has them
+ * (`include/save_relay.h`): each takes the relay game's manifest and a folder on this device's
+ * own file system and answers one line of JSON ([RelayAnswer]). `resolve` is null,
+ * `"keep-server"` or `"keep-local"`.
+ *
+ * The app's implementation is `SaveRelayLink` (compiled only when the build links save-relay,
+ * `docs/save-relay.md`); tests use a fake.
+ */
+interface RelayClient {
+    fun pull(manifestJson: String, savesDir: String, resolve: String?): String
+    fun push(manifestJson: String, savesDir: String, resolve: String?): String
+
+    /** A push that keeps this device's open-elsewhere mark (the background checkpoint, #12). */
+    fun checkpoint(manifestJson: String, savesDir: String, resolve: String?): String
+    fun status(manifestJson: String, savesDir: String): String
+}
+
+/** One side of a sync as save-relay reports it: who, when (RFC 3339), and the revision. */
+data class RelaySide(val device: String, val time: String, val revision: Long?)
+
+/**
+ * save-relay's answer envelope (`docs/code-map.md`, "API shape", there): `{"ok":true,
+ * "command":..., "data":{...}}` or `{"ok":false, ..., "error":{"code","message","class"}}`. Only
+ * the fields the sync hooks read are kept. An answer that does not parse is an error with code
+ * `unreadable`.
+ */
+data class RelayAnswer(
+    val ok: Boolean,
+    val action: String? = null,
+    val message: String? = null,
+    val server: RelaySide? = null,
+    val local: RelaySide? = null,
+    val backup: String? = null,
+    val heldDevice: String? = null,
+    val heldSince: String? = null,
+    val errorCode: String? = null,
+    val errorClass: String? = null,
+    val errorMessage: String? = null
+) {
+    /** A sync that left this device and the service in step (noop, adopted, pulled, pushed). */
+    val synced: Boolean get() = ok && action in SYNCED
+
+    /** save-relay is not set up on this device: no sign-in, so sync stays out of the way. */
+    val notSetUp: Boolean get() = !ok && errorCode == "not_set_up"
+
+    /** The service wants the person to sign in again. */
+    val needsSignIn: Boolean
+        get() = !ok && (errorClass == "reauth_needed" || errorCode in SIGN_IN_CODES)
+
+    companion object {
+        private val SYNCED = setOf("noop", "adopted", "pulled", "pushed")
+        private val SIGN_IN_CODES = setOf("auth_failed", "credentials", "reauth_needed")
+
+        fun parse(line: String): RelayAnswer {
+            val root = try {
+                Json.parseToJsonElement(line) as? JsonObject
+            } catch (e: Exception) {
+                null
+            } ?: return unreadable(line)
+            val ok = root.bool("ok") ?: return unreadable(line)
+            if (!ok) {
+                val error = root["error"] as? JsonObject
+                return RelayAnswer(
+                    ok = false,
+                    errorCode = error?.text("code") ?: "unknown",
+                    errorClass = error?.text("class"),
+                    errorMessage = error?.text("message")
+                )
+            }
+            val data = root["data"] as? JsonObject ?: JsonObject(emptyMap())
+            val held = data["held"] as? JsonObject
+            return RelayAnswer(
+                ok = true,
+                action = data.text("action"),
+                message = data.text("message"),
+                server = side(data["server"]),
+                local = side(data["local"]),
+                backup = data.text("backup"),
+                heldDevice = held?.text("device"),
+                heldSince = held?.text("since")
+            )
+        }
+
+        private fun unreadable(line: String) = RelayAnswer(
+            ok = false,
+            errorCode = "unreadable",
+            errorMessage = if (line.isEmpty()) {
+                "save-relay gave no answer"
+            } else {
+                "save-relay's answer did not parse"
+            }
+        )
+
+        private fun side(element: JsonElement?): RelaySide? {
+            val o = element as? JsonObject ?: return null
+            return RelaySide(o.text("device") ?: "", o.text("time") ?: "", o.long("revision"))
+        }
+
+        private fun JsonObject.text(key: String): String? =
+            (this[key] as? JsonPrimitive)?.takeIf { it !is JsonNull }?.contentOrNull
+
+        private fun JsonObject.bool(key: String): Boolean? =
+            (this[key] as? JsonPrimitive)?.booleanOrNull
+
+        private fun JsonObject.long(key: String): Long? =
+            (this[key] as? JsonPrimitive)?.takeIf { it !is JsonNull }?.longOrNull
+    }
+}

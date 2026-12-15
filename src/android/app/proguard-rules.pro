@@ -31,3 +31,6 @@
 
 # save-relay: its JNI glue looks these up by name (methods of SaveRelayHost, SaveRelayResponse's fields)
 -keep class org.saverelay.** { *; }
+
+# Save sync: SaveSync finds the save-relay link by name (it exists only in builds with save-relay)
+-keep class org.citra.citra_emu.saverelay.SaveRelayLink { <init>(android.content.Context); }

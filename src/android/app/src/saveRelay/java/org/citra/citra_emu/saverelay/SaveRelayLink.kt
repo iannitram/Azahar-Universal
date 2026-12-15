@@ -1,0 +1,55 @@
+// Copyright 2026 Citra Emulator Project / Azahar Emulator Project
+// Licensed under GPLv3 or any later version
+// Refer to the LICENSE.txt file included.
+// Azahar-Universal: save-relay save sync (#4). Compiled only when the build links save-relay
+// (docs/save-relay.md); SaveSync finds it by name, so builds without save-relay stay as upstream.
+
+package org.citra.citra_emu.saverelay
+
+import android.content.Context
+import org.citra.citra_emu.utils.Log
+import org.saverelay.FileCredentialStore
+import org.saverelay.HttpUrlConnectionHost
+import org.saverelay.SaveRelay
+
+/**
+ * The one place that calls save-relay's Kotlin wrapper (`org.saverelay`). It keeps one
+ * [SaveRelay] for the process, as the wrapper asks, with save-relay's own HTTP host and
+ * credential file in the app's private files folder ([SaveSyncPaths]); the sign-in screen (#5)
+ * reaches the same instance through [shared].
+ */
+class SaveRelayLink(context: Context) : RelayClient {
+    private val relay: SaveRelay = shared(context)
+
+    override fun pull(manifestJson: String, savesDir: String, resolve: String?): String =
+        relay.pull(manifestJson, savesDir, resolve)
+
+    override fun push(manifestJson: String, savesDir: String, resolve: String?): String =
+        relay.push(manifestJson, savesDir, resolve)
+
+    override fun checkpoint(manifestJson: String, savesDir: String, resolve: String?): String =
+        relay.checkpoint(manifestJson, savesDir, resolve)
+
+    override fun status(manifestJson: String, savesDir: String): String =
+        relay.status(manifestJson, savesDir)
+
+    companion object {
+        private var instance: SaveRelay? = null
+
+        /** The process's [SaveRelay], made on first use. */
+        @Synchronized
+        fun shared(context: Context): SaveRelay {
+            instance?.takeIf { it.isReady }?.let { return it }
+            val files = context.applicationContext.filesDir
+            val paths = SaveSyncPaths(files)
+            paths.config.mkdirs()
+            paths.data.mkdirs()
+            val host = HttpUrlConnectionHost(
+                FileCredentialStore(paths.credentials),
+                log = { Log.warning("[SaveSync] $it") }
+            )
+            return SaveRelay(files.path, paths.data.path, paths.config.path, null, host)
+                .also { instance = it }
+        }
+    }
+}

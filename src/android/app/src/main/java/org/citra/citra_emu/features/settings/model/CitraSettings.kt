@@ -156,6 +156,7 @@ class CitraSettings {
         const val SECTION_LAYOUT = "Layout"
         const val SECTION_UTILITY = "Utility"
         const val SECTION_NETWORK = "WebService"
+        const val SECTION_SAVE_SYNC = "SaveSync"
         const val SECTION_AUDIO = "Audio"
         const val SECTION_DEBUG = "Debugging"
         const val SECTION_THEME = "Theme"

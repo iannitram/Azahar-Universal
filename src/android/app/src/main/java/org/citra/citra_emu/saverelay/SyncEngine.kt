@@ -276,6 +276,8 @@ class SyncEngine(
             !answer.ok -> PushResult(false, answer.errorCode ?: "error")
 
             answer.synced -> {
+                // A push that landed makes an earlier failed checkpoint's notice untrue.
+                checkpointFailedFile(title).delete()
                 if (!checkpoint) clearPushWaiting(title)
                 PushResult(true, answer.action.orEmpty())
             }

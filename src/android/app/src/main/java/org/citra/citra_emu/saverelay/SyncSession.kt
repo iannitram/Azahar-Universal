@@ -203,6 +203,11 @@ class SyncCoordinator(
         current?.checkpoint(timeoutMs)
     }
 
+    /** The emulation screen is back in front: a queued checkpoint that has not started is dropped. */
+    fun foregrounded() {
+        current?.backgrounded = false
+    }
+
     private fun activeHost(): SyncHost? = synchronized(lock) {
         host?.takeIf { !recreating && it.isAlive && !it.isChangingConfigurations }
     }
@@ -521,14 +526,21 @@ class SyncCoordinator(
          * outlasts the wait is not stopped: it runs on, and the mark it keeps is what the next
          * start clears (save-relay#365).
          */
+        @Volatile
+        var backgrounded = false
+
         fun checkpoint(timeoutMs: Long) {
+            backgrounded = true
             val e = engine
             val t = title
             if (!booted || cancelled || ended.get() || current !== this || e == null || t == null) {
                 return
             }
             val pending = try {
-                worker.submit<PushResult> { e.checkpoint(t) }
+                worker.submit<PushResult> {
+                    // The game runs again (and may write): do not read its save folder.
+                    if (backgrounded) e.checkpoint(t) else PushResult(false, "foreground")
+                }
             } catch (x: RejectedExecutionException) {
                 log("could not queue checkpoint: ${x.javaClass.simpleName}")
                 return

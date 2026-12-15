@@ -183,6 +183,9 @@ object SaveSync {
      */
     fun checkpointCurrent() = coordinator.checkpointCurrent(QUIT_WAIT_MS)
 
+    /** Called by the activity's `onResume`: a checkpoint not yet started is dropped (#12). */
+    fun foregrounded() = coordinator.foregrounded()
+
     private fun showSavingToast() {
         val show = {
             Toast.makeText(CitraApplication.appContext, Words.SAVING, Toast.LENGTH_SHORT).show()

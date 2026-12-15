@@ -232,6 +232,32 @@ class SyncCoordinatorTest {
     }
 
     @Test
+    fun aCheckpointStillQueuedWhenTheGameComesBackIsDropped() {
+        val service = FakeService()
+        val relay = FakeRelay(service)
+        prepareLocal(idA, "local".toByteArray())
+        val coordinator = SyncCoordinator(worker, quitWaitMs = 2000, recreateWaitMs = 500)
+        coordinator.attach(FakeHost())
+        val session = coordinator.open { SessionSetup(titleA, SyncEngine(relay, fs, work)) }
+        val emu = Thread { session.beforeBoot() }
+        emu.start()
+        emu.join(3000)
+        relay.calls.clear()
+        val release = CountDownLatch(1)
+        worker.submit { release.await(3, TimeUnit.SECONDS) }
+
+        coordinator.checkpointCurrent(timeoutMs = 100)
+        coordinator.foregrounded()
+        release.countDown()
+        worker.submit {}.get(3, TimeUnit.SECONDS)
+
+        assertEquals(emptyList<String>(), relay.calls)
+        assertEquals("tablet", service.mark)
+        session.gameEnded()
+        assertTrue(session.done.await(3, TimeUnit.SECONDS))
+    }
+
+    @Test
     fun cancellingDuringPullPreventsBootAndClearsMark() {
         val service = FakeService().apply {
             pushFrom("console", mapOf("savedata/main" to "server".toByteArray()))

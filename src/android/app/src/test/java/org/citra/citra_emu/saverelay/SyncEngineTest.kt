@@ -179,6 +179,21 @@ class SyncEngineTest {
     }
 
     @Test
+    fun aSuccessfulQuitClearsAnEarlierFailedCheckpointsNotice() {
+        consoleHasPushed()
+        bootedOnce()
+        engine.launch(title, FakePrompter())
+        relay.failWith = "io"
+        assertFalse(engine.checkpoint(title).done)
+        relay.failWith = null
+        assertTrue(engine.quit(title).done)
+
+        val ui = FakePrompter()
+        engine.launch(title, ui)
+        assertEquals(emptyList<String>(), ui.notices)
+    }
+
+    @Test
     fun aFailedCheckpointKeepsTheMarkAndTheSaveAndIsNoticedAtTheNextStart() {
         consoleHasPushed()
         bootedOnce()

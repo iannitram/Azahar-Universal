@@ -111,9 +111,9 @@ jobs:
       ANDROID_NDK_VERSION: 27.3.13750724
       ANDROID_PLATFORM: android-37.0
       ANDROID_CMAKE_VERSION: 3.31.6
-      # Commit of save-relay tag v1.0.0-rc.3 (the version in src/android/app/save-relay.properties);
+      # Commit of save-relay tag v1.0.0-rc.4 (the version in src/android/app/save-relay.properties);
       # bump it together with that file.
-      SAVE_RELAY_REF: 1bb84b888f43c531afe3181b0888098979df71cb
+      SAVE_RELAY_REF: d1d60e70fffd34cd8d7352498c8cd6cbb6c0bd7b
     steps:
       - uses: actions/checkout@v6
         with:

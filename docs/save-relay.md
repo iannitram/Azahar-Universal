@@ -34,7 +34,7 @@ echo "saveRelayDir=/absolute/path/to/save-relay" >> local.properties   # or pass
 ./gradlew assembleVanillaDebug
 ```
 
-A relative `saveRelayDir` is taken from `src/android`. Check out the save-relay tag you mean to link (`git -C ../save-relay checkout v1.0.0-rc.3`); the version Gradle reports is the one in its `Cargo.toml`.
+A relative `saveRelayDir` is taken from `src/android`. Check out the save-relay tag you mean to link (`git -C ../save-relay checkout v1.0.0-rc.4`); the version Gradle reports is the one in its `Cargo.toml`. The fork's Kotlin needs rc.4 or newer: rc.3 lacks FileCredentialStore, HttpUrlConnectionHost and SaveRelay.checkpoint.
 
 The smoke test (`src/android/app/src/androidTest/saveRelay/`, compiled only when save-relay is linked, in either mode) loads the library on a connected arm64 device, initialises the wrapper with an offline host and checks its version and licence files:
 
@@ -44,7 +44,7 @@ The smoke test (`src/android/app/src/androidTest/saveRelay/`, compiled only when
 
 ## Bump the pinned version
 
-save-relay's release asset (#375; its `docs/android.md`, "The release asset") is `save-relay-<version>-aarch64-linux-android.aar`: `AndroidManifest.xml` (package `org.saverelay`, minSdk 29, `INTERNET`), `classes.jar` (the wrapper, without the Kotlin standard library, which the app has), `jni/arm64-v8a/libsave_relay.so` (the JNI glue already linked in), an empty `R.txt`, `LICENSE`, `NOTICE` and `sources/`. v1.0.0-rc.3 has none; the first release with it is the first one to pin.
+save-relay's release asset (#375; its `docs/android.md`, "The release asset") is `save-relay-<version>-aarch64-linux-android.aar`: `AndroidManifest.xml` (package `org.saverelay`, minSdk 29, `INTERNET`), `classes.jar` (the wrapper, without the Kotlin standard library, which the app has), `jni/arm64-v8a/libsave_relay.so` (the JNI glue already linked in), an empty `R.txt`, `LICENSE`, `NOTICE` and `sources/`. v1.0.0-rc.4 has none; the first release with it is the first one to pin.
 
 1. Set `version` and `url` in `src/android/app/save-relay.properties` to that release's `.aar` (`https://github.com/iannitram/save-relay/releases/download/v<version>/save-relay-<version>-aarch64-linux-android.aar`).
 2. Set `sha256` to the `.aar`'s line in the release's `SHA256SUMS`. Never take it from a file you did not check against the release.

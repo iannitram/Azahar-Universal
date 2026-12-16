@@ -10,6 +10,7 @@
 package org.citra.citra_emu.saverelay
 
 import java.io.File
+import java.io.InputStream
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -991,5 +992,98 @@ class SyncCoordinatorTest {
         assertTrue(bootResult.get())
         assertEquals(1, host2.notices.size)
         assertTrue(fallbackNotices.isEmpty())
+    }
+
+    @Test
+    fun aResumeCountsOnlyWithAnOpenGameAndDiscardsACheckpointMidCopy() {
+        val service = FakeService()
+        val relay = FakeRelay(service)
+        prepareLocal(idA, "local".toByteArray())
+        val coordinator = SyncCoordinator(worker, quitWaitMs = 2000, recreateWaitMs = 500)
+        coordinator.attach(FakeHost())
+
+        // No game open: a resume is not counted (SaveSync.foregrounded is a one-line delegate).
+        coordinator.foregrounded()
+        assertEquals(0L, coordinator.resumeStamp)
+
+        // The engine reads the coordinator's stamp; a resume lands on the read that starts the copy.
+        val armed = AtomicBoolean(false)
+        var fired = false
+        var calls = 0
+        val files = SaveMap.localFiles(fs, idA, titleA.extdataIds).size
+        val hooking = object : SaveFs by fs {
+            override fun openInput(path: String): InputStream {
+                if (armed.get() && calls++ == files && !fired) {
+                    fired = true
+                    coordinator.foregrounded()
+                }
+                return fs.openInput(path)
+            }
+        }
+        val session = coordinator.open {
+            SessionSetup(
+                titleA,
+                SyncEngine(relay, hooking, work, resumeStamp = { coordinator.resumeStamp })
+            )
+        }
+        val booted = AtomicBoolean(false)
+        val emu = Thread { booted.set(session.beforeBoot()) }
+        emu.start()
+        emu.join(3000)
+        assertTrue(booted.get())
+        coordinator.foregrounded()
+        assertEquals(1L, coordinator.resumeStamp)
+        relay.calls.clear()
+        File(user, "${AzaharLayout.saveDir(idA)}/main").writeBytes("played".toByteArray())
+
+        armed.set(true)
+        coordinator.checkpointCurrent(timeoutMs = 2000)
+
+        // The resume landed mid-copy: nothing was pushed and the staged copy is gone.
+        assertEquals(2L, coordinator.resumeStamp)
+        assertTrue(relay.calls.isEmpty())
+        assertFalse(File(work, "$idA/saves").exists())
+        session.gameEnded()
+        assertTrue(session.done.await(3, TimeUnit.SECONDS))
+    }
+
+    @Test
+    fun aResumeBeforeAQueuedCheckpointReachesTheWorkerSendsNothing() {
+        val service = FakeService()
+        val relay = FakeRelay(service)
+        prepareLocal(idA, "local".toByteArray())
+        val coordinator = SyncCoordinator(worker, quitWaitMs = 2000, recreateWaitMs = 500)
+        coordinator.attach(FakeHost())
+        val session = coordinator.open {
+            SessionSetup(
+                titleA,
+                SyncEngine(relay, fs, work, resumeStamp = { coordinator.resumeStamp })
+            )
+        }
+        val booted = AtomicBoolean(false)
+        val emu = Thread { booted.set(session.beforeBoot()) }
+        emu.start()
+        emu.join(3000)
+        assertTrue(booted.get())
+        relay.calls.clear()
+        File(user, "${AzaharLayout.saveDir(idA)}/main").writeBytes("played".toByteArray())
+
+        // The worker is busy with another job; the checkpoint queues behind it. checkpointCurrent
+        // returns after its short wait with the checkpoint still queued, so the stamp it read is
+        // the one from before the resume below.
+        val blocker = CountDownLatch(1)
+        worker.submit { blocker.await(5, TimeUnit.SECONDS) }
+        coordinator.checkpointCurrent(timeoutMs = 50)
+        coordinator.foregrounded()
+        assertEquals(1L, coordinator.resumeStamp)
+        blocker.countDown()
+
+        // The queued checkpoint finds the stamp already moved: it stages nothing and sends nothing.
+        val drained = CountDownLatch(1)
+        worker.submit { drained.countDown() }
+        assertTrue(drained.await(3, TimeUnit.SECONDS))
+        assertTrue(relay.calls.isEmpty())
+        session.gameEnded()
+        assertTrue(session.done.await(3, TimeUnit.SECONDS))
     }
 }

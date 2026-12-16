@@ -9,7 +9,9 @@
 package org.citra.citra_emu.saverelay
 
 import java.io.File
+import java.io.InputStream
 import java.io.OutputStream
+import java.util.concurrent.atomic.AtomicLong
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -829,5 +831,216 @@ class SyncEngineTest {
         )
         assertArrayEquals("other title".toByteArray(), read("$unknownId/user/other.dat"))
         assertFalse(File(user, "$unknownId/user/extra.dat").exists())
+    }
+
+    /**
+     * An fs like [fs] that runs [hook] on the source-file read that starts the checkpoint's copy,
+     * just after the before picture is taken, to simulate the window the emulator may write in.
+     */
+    private fun midCopyFs(hook: () -> Unit): SaveFs {
+        val files = SaveMap.localFiles(fs, id, title.extdataIds).size
+        var calls = 0
+        return object : SaveFs by fs {
+            override fun openInput(path: String): InputStream {
+                if (calls++ == files) hook()
+                return fs.openInput(path)
+            }
+        }
+    }
+
+    @Test
+    fun aResumeLandingMidCopyDiscardsTheCheckpoint() {
+        consoleHasPushed()
+        bootedOnce()
+        engine.launch(title, FakePrompter())
+        put("$save/main", "played before the switch".toByteArray())
+        assertFalse(engine.checkpointFailedFile(title).isFile)
+        val stamp = AtomicLong(0)
+        val callsBefore = relay.calls.size
+
+        // No flag yet: a discarded checkpoint must not create one, call the relay or leave a copy.
+        val first = SyncEngine(
+            relay,
+            midCopyFs { stamp.incrementAndGet() },
+            work,
+            resumeStamp = { stamp.get() }
+        )
+        val discarded = first.checkpoint(title)
+        assertFalse(discarded.done)
+        assertEquals("changed", discarded.outcome)
+        assertEquals(callsBefore, relay.calls.size)
+        assertFalse(first.savesDir(title).exists())
+        assertFalse(first.checkpointFailedFile(title).isFile)
+        assertArrayEquals("played before the switch".toByteArray(), read("$save/main"))
+        assertEquals("tablet", service.mark)
+
+        // A flag already there is kept exactly as it was: a discarded checkpoint is not a failure.
+        val flag = first.checkpointFailedFile(title)
+        flag.parentFile!!.mkdirs()
+        flag.writeText("$id\n")
+        val second = SyncEngine(
+            relay,
+            midCopyFs { stamp.incrementAndGet() },
+            work,
+            resumeStamp = { stamp.get() }
+        )
+        assertEquals("changed", second.checkpoint(title).outcome)
+        assertEquals("$id\n", flag.readText())
+
+        // The game keeps running: a later checkpoint with no resume pushes and clears the flag.
+        val normal = SyncEngine(relay, fs, work).checkpoint(title)
+        assertTrue(normal.done)
+        assertArrayEquals(
+            "played before the switch".toByteArray(),
+            service.current!!.files["savedata/main"]
+        )
+        assertFalse(engine.checkpointFailedFile(title).isFile)
+    }
+
+    @Test
+    fun aWriteLandingMidCopyDiscardsTheCheckpoint() {
+        consoleHasPushed()
+        bootedOnce()
+        engine.launch(title, FakePrompter())
+        put("$save/main", "before the write".toByteArray())
+        val callsBefore = relay.calls.size
+
+        // No resume: the stamp stands still; the source itself changes under the copy.
+        val writing = SyncEngine(
+            relay,
+            midCopyFs { put("$save/main", "written while copying".toByteArray()) },
+            work
+        )
+        val result = writing.checkpoint(title)
+
+        assertFalse(result.done)
+        assertEquals("changed", result.outcome)
+        assertEquals(callsBefore, relay.calls.size)
+        assertFalse(writing.savesDir(title).exists())
+        assertFalse(writing.checkpointFailedFile(title).isFile)
+
+        // The game's new save is intact here and a later checkpoint with no write pushes it.
+        assertArrayEquals("written while copying".toByteArray(), read("$save/main"))
+        assertTrue(SyncEngine(relay, fs, work).checkpoint(title).done)
+        assertArrayEquals(
+            "written while copying".toByteArray(),
+            service.current!!.files["savedata/main"]
+        )
+    }
+
+    @Test
+    fun aSameSizeSameSecondWriteLandingMidCopyDiscardsTheCheckpoint() {
+        consoleHasPushed()
+        bootedOnce()
+        engine.launch(title, FakePrompter())
+        put("$save/main", "before the write".toByteArray())
+        val mtime = File(user, "$save/main").lastModified()
+        val callsBefore = relay.calls.size
+
+        // Same length and same whole-second mtime: only the content hash tells them apart.
+        val writing = SyncEngine(
+            relay,
+            midCopyFs {
+                File(user, "$save/main").also {
+                    it.writeBytes("after the write!".toByteArray())
+                    it.setLastModified(mtime)
+                }
+            },
+            work
+        )
+        val result = writing.checkpoint(title)
+
+        assertFalse(result.done)
+        assertEquals("changed", result.outcome)
+        assertEquals(callsBefore, relay.calls.size)
+        assertFalse(writing.savesDir(title).exists())
+        assertFalse(writing.checkpointFailedFile(title).isFile)
+        assertArrayEquals("after the write!".toByteArray(), read("$save/main"))
+    }
+
+    @Test
+    fun aCheckpointWithNoResumeStillPushes() {
+        consoleHasPushed()
+        bootedOnce()
+        engine.launch(title, FakePrompter())
+        put("$save/main", "a quiet checkpoint".toByteArray())
+
+        val result = engine.checkpoint(title)
+
+        assertTrue(result.done)
+        assertArrayEquals(
+            "a quiet checkpoint".toByteArray(),
+            service.current!!.files["savedata/main"]
+        )
+        assertEquals("tablet", service.mark)
+        assertFalse(engine.checkpointFailedFile(title).isFile)
+    }
+
+    /**
+     * A checkpoint can be queued and only run after the game already came back (a stale stamp).
+     * Its tidy must not run: retryPendingExtdata would replace the game's newer extdata with the
+     * older pulled copy that waits in pending. Nothing is sent and everything is left as is.
+     */
+    @Test
+    fun aStaleCheckpointDoesNotInstallReadyPendingExtdataOverNewerGameData() {
+        consoleHasPushed()
+        put("$data/${AzaharLayout.METADATA_FILE}", ByteArray(16))
+        put("$save/main", freshSave)
+        engine.launch(title, FakePrompter())
+        assertEquals(listOf(extId), SaveMap.pendingIds(fs, id))
+
+        // The game makes its extdata folder (so the pending copy is ready) and writes newer data.
+        put("$ext/metadata", ByteArray(16) { 7 })
+        val newer = "newer game extdata".toByteArray()
+        put("$ext/user/a.dat", newer)
+        val callsBefore = relay.calls.size
+
+        val stale = SyncEngine(relay, fs, work, resumeStamp = { 5L })
+        val result = stale.checkpoint(title, queuedStamp = 0L)
+
+        assertFalse(result.done)
+        assertEquals("changed", result.outcome)
+        assertArrayEquals(newer, read("$ext/user/a.dat"))
+        assertEquals(listOf(extId), SaveMap.pendingIds(fs, id))
+        assertEquals(callsBefore, relay.calls.size)
+    }
+
+    /** A live checkpoint must not install ready pending extdata or send anything; the quit push
+     * handles it as today. */
+    @Test
+    fun aLiveCheckpointWithReadyPendingExtdataInstallsAndSendsNothing() {
+        consoleHasPushed()
+        put("$data/${AzaharLayout.METADATA_FILE}", ByteArray(16))
+        put("$save/main", freshSave)
+        engine.launch(title, FakePrompter())
+        put("$ext/metadata", ByteArray(16) { 7 })
+        val current = "game extdata".toByteArray()
+        put("$ext/user/a.dat", current)
+        val callsBefore = relay.calls.size
+
+        val result = engine.checkpoint(title)
+
+        assertFalse(result.done)
+        assertEquals("changed", result.outcome)
+        assertArrayEquals(current, read("$ext/user/a.dat"))
+        assertEquals(listOf(extId), SaveMap.pendingIds(fs, id))
+        assertEquals(callsBefore, relay.calls.size)
+    }
+
+    /** Pending extdata whose folder is still missing is not ready, so it does not block a
+     * checkpoint. */
+    @Test
+    fun pendingExtdataWithoutItsFolderDoesNotBlockACheckpoint() {
+        consoleHasPushed()
+        put("$data/${AzaharLayout.METADATA_FILE}", ByteArray(16))
+        put("$save/main", freshSave)
+        engine.launch(title, FakePrompter())
+        assertEquals(listOf(extId), SaveMap.pendingIds(fs, id))
+        assertNull(AzaharLayout.extdataDir(fs, extId))
+
+        val result = engine.checkpoint(title)
+
+        assertTrue(result.done)
+        assertEquals(listOf(extId), SaveMap.pendingIds(fs, id))
     }
 }

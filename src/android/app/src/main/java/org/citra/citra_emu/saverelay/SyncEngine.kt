@@ -87,7 +87,14 @@ class SyncEngine(
     private val workDir: File,
     private val log: (String) -> Unit = {},
     /** How a conflict is settled: asked (the default, #4) or the newer copy wins (#6). */
-    private val conflicts: ConflictRule = ConflictRule.ASK
+    private val conflicts: ConflictRule = ConflictRule.ASK,
+    /**
+     * How many times the app has come back to the front (#38). A checkpoint reads it around its
+     * copy: a different value means the person resumed the game while the copy was running, so the
+     * copy may be half old and half new and is discarded. Defaults to a constant so callers that
+     * do not track resumes (tests, older call sites) are unchanged.
+     */
+    private val resumeStamp: () -> Long = { 0L }
 ) {
     fun titleDir(title: SyncTitle): File = File(workDir, title.titleId)
 
@@ -264,23 +271,53 @@ class SyncEngine(
      * When the app goes to the background with the game open: a push that keeps the mark (#12,
      * called by `SaveSync` when the emulation screen stops). A failure leaves the mark and the
      * local save as they were and is noticed at the next launch; a later success clears it.
+     *
+     * A copy the emulator may have written during is discarded instead of pushed (#38): the
+     * checkpoint then neither writes nor removes the checkpoint-failed flag, so the next quit push
+     * (which the still-running game makes) uploads the save ([PushResult.outcome] `"changed"`).
      */
-    fun checkpoint(title: SyncTitle): PushResult {
-        val result = push(title, checkpoint = true)
+    fun checkpoint(title: SyncTitle, queuedStamp: Long = resumeStamp()): PushResult {
+        val result = push(title, checkpoint = true, queuedStamp = queuedStamp)
         val failed = checkpointFailedFile(title)
         if (result.done) {
             failed.delete()
-        } else if (result.outcome != "not_set_up") {
+        } else if (result.outcome != "not_set_up" && result.outcome != "changed") {
             failed.parentFile?.mkdirs()
             failed.writeText("${title.titleId}\n")
         }
         return result
     }
 
-    private fun push(title: SyncTitle, checkpoint: Boolean): PushResult {
+    private fun push(
+        title: SyncTitle,
+        checkpoint: Boolean,
+        queuedStamp: Long = resumeStamp()
+    ): PushResult {
         val answer = try {
-            tidy(title)
-            stage(title)
+            if (checkpoint) {
+                // #38: a checkpoint runs while the game is open, so it must not tidy: tidy calls
+                // retryPendingExtdata, which would replace the game's newer extdata with older
+                // pulled data. A resume since the checkpoint was queued means the game is already
+                // back and the copy would be torn: check it first, touching nothing.
+                if (resumeStamp() != queuedStamp) {
+                    log("checkpoint discarded: the game resumed since it was queued")
+                    return PushResult(false, "changed")
+                }
+                // localFiles reads a pending copy in preference to the real folder, so a
+                // checkpoint must not upload while some pending extdata is ready to install: the
+                // quit push installs it as today. Pending data without its folder does not block.
+                if (SaveMap.readyPendingExtdata(fs, title.titleId, title.extdataIds).isNotEmpty()) {
+                    log("checkpoint discarded: pulled extdata is ready to install")
+                    return PushResult(false, "changed")
+                }
+                if (!stageConsistent(title, queuedStamp)) {
+                    log("checkpoint discarded: the game resumed or wrote during the copy")
+                    return PushResult(false, "changed")
+                }
+            } else {
+                tidy(title)
+                stage(title)
+            }
             val dir = savesDir(title).path
             RelayAnswer.parse(
                 if (checkpoint) {
@@ -311,6 +348,30 @@ class SyncEngine(
             else -> PushResult(false, answer.action ?: "unknown")
         }
     }
+
+    /**
+     * Copies the title's save set into [savesDir] and says whether the copy is a consistent
+     * snapshot (#38): the resume stamp and a cheap picture of the SOURCE files must be the same
+     * before and after the copy, meaning neither a resume nor the emulator wrote meanwhile. The
+     * stamp is [queuedStamp], read when the checkpoint was queued: a resume since then means the
+     * game had already come back before the copy started, so nothing is staged. A torn copy is
+     * deleted before it can be pushed. No lock is held across the copy.
+     */
+    private fun stageConsistent(title: SyncTitle, queuedStamp: Long): Boolean {
+        if (resumeStamp() != queuedStamp) return false
+        val before = sourceFingerprint(title)
+        stage(title)
+        if (resumeStamp() == queuedStamp && sourceFingerprint(title) == before) return true
+        savesDir(title).deleteRecursively()
+        return false
+    }
+
+    /** A picture of the source save set: each file's path, size, mtime and hash. */
+    private fun sourceFingerprint(title: SyncTitle): String =
+        SaveMap.localFiles(fs, title.titleId, title.extdataIds)
+            .joinToString("\n") { (entry, _) ->
+                "${entry.path}|${entry.size}|${entry.mtime}|${entry.sha256}"
+            }
 
     /** Finishes a pull that was cut short and writes extdata that waited for its folder. */
     private fun tidy(title: SyncTitle) {

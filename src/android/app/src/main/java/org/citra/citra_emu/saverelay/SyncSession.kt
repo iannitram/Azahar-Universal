@@ -13,6 +13,7 @@ import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 /** Handle to a prompt dialog so recreation or cancel can dismiss it without aborting. */
 interface PromptDialogHandle {
@@ -64,6 +65,18 @@ class SyncCoordinator(
     @Volatile
     var current: Session? = null
         private set
+
+    // How many times the app has come back to the front while a game was open (#38). A checkpoint
+    // reads it around its copy through [resumeStamp]; a different value means it was torn.
+    private val resumes = AtomicLong(0)
+
+    /** The resume count an engine reads while checkpointing the open game (#38). */
+    val resumeStamp: Long get() = resumes.get()
+
+    /** The app came back to the front; only counted with a game open so no-session resumes are free. */
+    fun foregrounded() {
+        if (current != null) resumes.incrementAndGet()
+    }
 
     // Single owner of unfinished sessions in launch/quit order (oldest first).
     private val sessionChain = ArrayDeque<Session>()
@@ -527,8 +540,9 @@ class SyncCoordinator(
             if (!booted || cancelled || ended.get() || current !== this || e == null || t == null) {
                 return
             }
+            val queuedStamp = resumeStamp
             val pending = try {
-                worker.submit<PushResult> { e.checkpoint(t) }
+                worker.submit<PushResult> { e.checkpoint(t, queuedStamp) }
             } catch (x: RejectedExecutionException) {
                 log("could not queue checkpoint: ${x.javaClass.simpleName}")
                 return

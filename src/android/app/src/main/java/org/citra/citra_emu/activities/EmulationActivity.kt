@@ -253,6 +253,8 @@ class EmulationActivity : AppCompatActivity() {
     // onWindowFocusChanged to prevent the unwanted status bar state.
     override fun onResume() {
         enableFullscreenImmersive()
+        // Azahar-Universal: count a resume so a checkpoint mid-copy discards its torn save (#38).
+        if (!isFinishing && !isChangingConfigurations) SaveSync.foregrounded()
         if (isEmulationReady) {
             // If emulation is ready then unblock rotation
             isRotationBlocked = false

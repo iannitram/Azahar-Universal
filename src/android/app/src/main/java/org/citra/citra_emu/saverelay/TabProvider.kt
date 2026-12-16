@@ -14,7 +14,7 @@ internal object TabProvider {
         "com.android.chrome",
         "com.chrome.beta",
         "com.chrome.dev",
-        "com.chrome.canary",
+        "com.chrome.canary"
     )
     private const val FIREFOX_PREFIX = "org.mozilla."
 

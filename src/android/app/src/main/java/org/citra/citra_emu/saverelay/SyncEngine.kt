@@ -279,12 +279,30 @@ class SyncEngine(
         queuedStamp: Long = resumeStamp()
     ): PushResult {
         val answer = try {
-            tidy(title)
-            if (checkpoint && !stageConsistent(title, queuedStamp)) {
-                log("checkpoint discarded: the game resumed or its save changed during the copy")
-                return PushResult(false, "changed")
+            if (checkpoint) {
+                // #38: a checkpoint runs while the game is open, so it must not tidy: tidy calls
+                // retryPendingExtdata, which would replace the game's newer extdata with older
+                // pulled data. A resume since the checkpoint was queued means the game is already
+                // back and the copy would be torn: check it first, touching nothing.
+                if (resumeStamp() != queuedStamp) {
+                    log("checkpoint discarded: the game resumed since it was queued")
+                    return PushResult(false, "changed")
+                }
+                // localFiles reads a pending copy in preference to the real folder, so a
+                // checkpoint must not upload while some pending extdata is ready to install: the
+                // quit push installs it as today. Pending data without its folder does not block.
+                if (SaveMap.readyPendingExtdata(fs, title.titleId, title.extdataIds).isNotEmpty()) {
+                    log("checkpoint discarded: pulled extdata is ready to install")
+                    return PushResult(false, "changed")
+                }
+                if (!stageConsistent(title, queuedStamp)) {
+                    log("checkpoint discarded: the game resumed or wrote during the copy")
+                    return PushResult(false, "changed")
+                }
+            } else {
+                tidy(title)
+                stage(title)
             }
-            if (!checkpoint) stage(title)
             val dir = savesDir(title).path
             RelayAnswer.parse(
                 if (checkpoint) {

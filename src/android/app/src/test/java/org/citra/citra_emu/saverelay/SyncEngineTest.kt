@@ -952,4 +952,72 @@ class SyncEngineTest {
         assertEquals("tablet", service.mark)
         assertFalse(engine.checkpointFailedFile(title).isFile)
     }
+
+    /**
+     * A checkpoint can be queued and only run after the game already came back (a stale stamp).
+     * Its tidy must not run: retryPendingExtdata would replace the game's newer extdata with the
+     * older pulled copy that waits in pending. Nothing is sent and everything is left as is.
+     */
+    @Test
+    fun aStaleCheckpointDoesNotInstallReadyPendingExtdataOverNewerGameData() {
+        consoleHasPushed()
+        put("$data/${AzaharLayout.METADATA_FILE}", ByteArray(16))
+        put("$save/main", freshSave)
+        engine.launch(title, FakePrompter())
+        assertEquals(listOf(extId), SaveMap.pendingIds(fs, id))
+
+        // The game makes its extdata folder (so the pending copy is ready) and writes newer data.
+        put("$ext/metadata", ByteArray(16) { 7 })
+        val newer = "newer game extdata".toByteArray()
+        put("$ext/user/a.dat", newer)
+        val callsBefore = relay.calls.size
+
+        val stale = SyncEngine(relay, fs, work, resumeStamp = { 5L })
+        val result = stale.checkpoint(title, queuedStamp = 0L)
+
+        assertFalse(result.done)
+        assertEquals("changed", result.outcome)
+        assertArrayEquals(newer, read("$ext/user/a.dat"))
+        assertEquals(listOf(extId), SaveMap.pendingIds(fs, id))
+        assertEquals(callsBefore, relay.calls.size)
+    }
+
+    /** A live checkpoint must not install ready pending extdata or send anything; the quit push
+     * handles it as today. */
+    @Test
+    fun aLiveCheckpointWithReadyPendingExtdataInstallsAndSendsNothing() {
+        consoleHasPushed()
+        put("$data/${AzaharLayout.METADATA_FILE}", ByteArray(16))
+        put("$save/main", freshSave)
+        engine.launch(title, FakePrompter())
+        put("$ext/metadata", ByteArray(16) { 7 })
+        val current = "game extdata".toByteArray()
+        put("$ext/user/a.dat", current)
+        val callsBefore = relay.calls.size
+
+        val result = engine.checkpoint(title)
+
+        assertFalse(result.done)
+        assertEquals("changed", result.outcome)
+        assertArrayEquals(current, read("$ext/user/a.dat"))
+        assertEquals(listOf(extId), SaveMap.pendingIds(fs, id))
+        assertEquals(callsBefore, relay.calls.size)
+    }
+
+    /** Pending extdata whose folder is still missing is not ready, so it does not block a
+     * checkpoint. */
+    @Test
+    fun pendingExtdataWithoutItsFolderDoesNotBlockACheckpoint() {
+        consoleHasPushed()
+        put("$data/${AzaharLayout.METADATA_FILE}", ByteArray(16))
+        put("$save/main", freshSave)
+        engine.launch(title, FakePrompter())
+        assertEquals(listOf(extId), SaveMap.pendingIds(fs, id))
+        assertNull(AzaharLayout.extdataDir(fs, extId))
+
+        val result = engine.checkpoint(title)
+
+        assertTrue(result.done)
+        assertEquals(listOf(extId), SaveMap.pendingIds(fs, id))
+    }
 }

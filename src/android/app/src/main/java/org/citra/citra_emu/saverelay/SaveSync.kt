@@ -200,7 +200,8 @@ object SaveSync {
             DocumentsSaveFs(context.contentResolver, PermissionsHandler.citraDirectory),
             paths(context).work,
             { log(it) },
-            ConflictRule.NEWEST_WINS
+            ConflictRule.NEWEST_WINS,
+            { coordinator.resumeStamp }
         )
         return t to e
     }
@@ -253,6 +254,12 @@ object SaveSync {
      * a checkpoint push of the open game that keeps the mark, waited for at most [QUIT_WAIT_MS].
      */
     fun checkpointCurrent() = coordinator.checkpointCurrent(QUIT_WAIT_MS)
+
+    /**
+     * Called by the activity when it comes back to the front: counts a resume so a checkpoint
+     * still copying when it happened discards its torn copy (#38). Does nothing without a game.
+     */
+    fun foregrounded() = coordinator.foregrounded()
 
     private fun showSavingToast() {
         val show = {

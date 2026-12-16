@@ -9,7 +9,9 @@
 package org.citra.citra_emu.saverelay
 
 import java.io.File
+import java.io.InputStream
 import java.io.OutputStream
+import java.util.concurrent.atomic.AtomicLong
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -806,5 +808,118 @@ class SyncEngineTest {
         )
         assertArrayEquals("other title".toByteArray(), read("$unknownId/user/other.dat"))
         assertFalse(File(user, "$unknownId/user/extra.dat").exists())
+    }
+
+    /**
+     * An fs like [fs] that runs [hook] on the source-file read that starts the checkpoint's copy,
+     * just after the before picture is taken, to simulate the window the emulator may write in.
+     */
+    private fun midCopyFs(hook: () -> Unit): SaveFs {
+        val files = SaveMap.localFiles(fs, id, title.extdataIds).size
+        var calls = 0
+        return object : SaveFs by fs {
+            override fun openInput(path: String): InputStream {
+                if (calls++ == files) hook()
+                return fs.openInput(path)
+            }
+        }
+    }
+
+    @Test
+    fun aResumeLandingMidCopyDiscardsTheCheckpoint() {
+        consoleHasPushed()
+        bootedOnce()
+        engine.launch(title, FakePrompter())
+        put("$save/main", "played before the switch".toByteArray())
+        assertFalse(engine.checkpointFailedFile(title).isFile)
+        val stamp = AtomicLong(0)
+        val callsBefore = relay.calls.size
+
+        // No flag yet: a discarded checkpoint must not create one, call the relay or leave a copy.
+        val first = SyncEngine(
+            relay,
+            midCopyFs { stamp.incrementAndGet() },
+            work,
+            resumeStamp = { stamp.get() }
+        )
+        val discarded = first.checkpoint(title)
+        assertFalse(discarded.done)
+        assertEquals("changed", discarded.outcome)
+        assertEquals(callsBefore, relay.calls.size)
+        assertFalse(first.savesDir(title).exists())
+        assertFalse(first.checkpointFailedFile(title).isFile)
+        assertArrayEquals("played before the switch".toByteArray(), read("$save/main"))
+        assertEquals("tablet", service.mark)
+
+        // A flag already there is kept exactly as it was: a discarded checkpoint is not a failure.
+        val flag = first.checkpointFailedFile(title)
+        flag.parentFile!!.mkdirs()
+        flag.writeText("$id\n")
+        val second = SyncEngine(
+            relay,
+            midCopyFs { stamp.incrementAndGet() },
+            work,
+            resumeStamp = { stamp.get() }
+        )
+        assertEquals("changed", second.checkpoint(title).outcome)
+        assertEquals("$id\n", flag.readText())
+
+        // The game keeps running: a later checkpoint with no resume pushes and clears the flag.
+        val normal = SyncEngine(relay, fs, work).checkpoint(title)
+        assertTrue(normal.done)
+        assertArrayEquals(
+            "played before the switch".toByteArray(),
+            service.current!!.files["savedata/main"]
+        )
+        assertFalse(engine.checkpointFailedFile(title).isFile)
+    }
+
+    @Test
+    fun aWriteLandingMidCopyDiscardsTheCheckpoint() {
+        consoleHasPushed()
+        bootedOnce()
+        engine.launch(title, FakePrompter())
+        put("$save/main", "before the write".toByteArray())
+        val callsBefore = relay.calls.size
+
+        // No resume: the stamp stands still; the source itself changes under the copy.
+        val writing = SyncEngine(
+            relay,
+            midCopyFs { put("$save/main", "written while copying".toByteArray()) },
+            work
+        )
+        val result = writing.checkpoint(title)
+
+        assertFalse(result.done)
+        assertEquals("changed", result.outcome)
+        assertEquals(callsBefore, relay.calls.size)
+        assertFalse(writing.savesDir(title).exists())
+        assertFalse(writing.checkpointFailedFile(title).isFile)
+
+        // The game's new save is intact here and a later checkpoint with no write pushes it.
+        assertArrayEquals("written while copying".toByteArray(), read("$save/main"))
+        assertTrue(SyncEngine(relay, fs, work).checkpoint(title).done)
+        assertArrayEquals(
+            "written while copying".toByteArray(),
+            service.current!!.files["savedata/main"]
+        )
+    }
+
+    @Test
+    fun aCheckpointWithNoResumeStillPushes() {
+        consoleHasPushed()
+        bootedOnce()
+        engine.launch(title, FakePrompter())
+        put("$save/main", "a quiet checkpoint".toByteArray())
+
+        val result = engine.checkpoint(title)
+
+        assertTrue(result.done)
+        assertArrayEquals(
+            "a quiet checkpoint".toByteArray(),
+            service.current!!.files["savedata/main"]
+        )
+        assertEquals("tablet", service.mark)
+        assertFalse(engine.checkpointFailedFile(title).isFile)
     }
 }

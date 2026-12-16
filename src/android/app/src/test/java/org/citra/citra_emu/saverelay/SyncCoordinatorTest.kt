@@ -145,6 +145,21 @@ class SyncCoordinatorTest {
         }
     }
 
+    /** Records begin/end so a test can check the keep-alive is busy while a push is held. */
+    private class RecordingKeepAlive : KeepAlive {
+        val begins = AtomicInteger(0)
+        val ends = AtomicInteger(0)
+        val busy: Int get() = begins.get() - ends.get()
+
+        override fun begin() {
+            begins.incrementAndGet()
+        }
+
+        override fun end() {
+            ends.incrementAndGet()
+        }
+    }
+
     @Test
     fun cancellingHeldOrConflictClosesEmulationHost() {
         val service = FakeService().apply {
@@ -986,5 +1001,121 @@ class SyncCoordinatorTest {
         assertTrue(bootResult.get())
         assertEquals(1, host2.notices.size)
         assertTrue(fallbackNotices.isEmpty())
+    }
+
+    @Test
+    fun aQuitPushSlowerThanTheWaitStillReachesTheServerAndKeepsTheProcessBusy() {
+        val service = FakeService()
+        prepareLocal(idA, "local".toByteArray())
+
+        val pushStarted = CountDownLatch(1)
+        val releasePush = CountDownLatch(1)
+        val innerRelay = FakeRelay(service)
+        val slowRelay = object : RelayClient by innerRelay {
+            override fun push(manifestJson: String, savesDir: String, resolve: String?): String {
+                pushStarted.countDown()
+                releasePush.await(5, TimeUnit.SECONDS)
+                return innerRelay.push(manifestJson, savesDir, resolve)
+            }
+        }
+
+        val keepAlive = RecordingKeepAlive()
+        val coordinator = SyncCoordinator(
+            worker,
+            quitWaitMs = 300,
+            recreateWaitMs = 500,
+            keepAlive = keepAlive
+        )
+        coordinator.attach(FakeHost())
+        val session = coordinator.open { SessionSetup(titleA, SyncEngine(slowRelay, fs, work)) }
+
+        val booted = AtomicBoolean(false)
+        val emu = Thread { booted.set(session.beforeBoot()) }
+        emu.start()
+        emu.join(3000)
+        assertTrue(booted.get())
+        val beforeQuit = service.current
+        File(user, "${AzaharLayout.saveDir(idA)}/main").writeBytes("played".toByteArray())
+
+        val emuDone = CountDownLatch(1)
+        Thread {
+            session.gameEnded()
+            emuDone.countDown()
+        }.start()
+
+        assertTrue(pushStarted.await(3, TimeUnit.SECONDS))
+        coordinator.awaitQuit(300)
+
+        // The wait timed out: the push is still held, so the process is kept busy and the service
+        // still holds the pre-quit save.
+        assertEquals(1, keepAlive.begins.get())
+        assertEquals(0, keepAlive.ends.get())
+        assertEquals(1, keepAlive.busy)
+        assertTrue(service.current === beforeQuit)
+        assertArrayEquals("local".toByteArray(), service.current!!.files["savedata/main"])
+
+        releasePush.countDown()
+        assertTrue(session.done.await(5, TimeUnit.SECONDS))
+        assertTrue(emuDone.await(3, TimeUnit.SECONDS))
+        assertArrayEquals("played".toByteArray(), service.current!!.files["savedata/main"])
+        assertEquals(keepAlive.begins.get(), keepAlive.ends.get())
+    }
+
+    @Test
+    fun aCheckpointKeepsTheProcessBusyUntilItEnds() {
+        val service = FakeService()
+        prepareLocal(idA, "local".toByteArray())
+
+        val checkpointStarted = CountDownLatch(1)
+        val releaseCheckpoint = CountDownLatch(1)
+        val innerRelay = FakeRelay(service)
+        val slowRelay = object : RelayClient by innerRelay {
+            override fun checkpoint(
+                manifestJson: String,
+                savesDir: String,
+                resolve: String?
+            ): String {
+                checkpointStarted.countDown()
+                releaseCheckpoint.await(5, TimeUnit.SECONDS)
+                return innerRelay.checkpoint(manifestJson, savesDir, resolve)
+            }
+        }
+
+        val keepAlive = RecordingKeepAlive()
+        val coordinator = SyncCoordinator(
+            worker,
+            quitWaitMs = 300,
+            recreateWaitMs = 500,
+            keepAlive = keepAlive
+        )
+        coordinator.attach(FakeHost())
+        val session = coordinator.open { SessionSetup(titleA, SyncEngine(slowRelay, fs, work)) }
+        val booted = AtomicBoolean(false)
+        val emu = Thread { booted.set(session.beforeBoot()) }
+        emu.start()
+        emu.join(3000)
+        assertTrue(booted.get())
+        File(user, "${AzaharLayout.saveDir(idA)}/main").writeBytes("played".toByteArray())
+
+        val checkpointDone = CountDownLatch(1)
+        Thread {
+            coordinator.checkpointCurrent(timeoutMs = 100)
+            checkpointDone.countDown()
+        }.start()
+
+        assertTrue(checkpointStarted.await(3, TimeUnit.SECONDS))
+        assertTrue(keepAlive.begins.get() >= 1)
+        assertTrue(keepAlive.busy >= 1)
+
+        releaseCheckpoint.countDown()
+        assertTrue(checkpointDone.await(5, TimeUnit.SECONDS))
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (keepAlive.ends.get() < keepAlive.begins.get() && System.nanoTime() < deadline) {
+            Thread.sleep(5)
+        }
+        assertEquals(keepAlive.begins.get(), keepAlive.ends.get())
+        assertArrayEquals("played".toByteArray(), service.current!!.files["savedata/main"])
+        session.gameEnded()
+        assertTrue(session.done.await(3, TimeUnit.SECONDS))
     }
 }

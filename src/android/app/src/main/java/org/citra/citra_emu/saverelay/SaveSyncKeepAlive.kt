@@ -121,13 +121,12 @@ class KeepAliveWorker(context: Context, params: WorkerParameters) : Worker(conte
         )
     }
 
-    private fun buildNotification(): Notification {
-        return NotificationCompat.Builder(applicationContext, CHANNEL_ID)
+    private fun buildNotification(): Notification =
+        NotificationCompat.Builder(applicationContext, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_notification_logo)
             .setContentTitle(Words.SAVING)
             .setOngoing(true)
             .build()
-    }
 
     private fun createChannel() {
         val manager = applicationContext.getSystemService(NotificationManager::class.java)

@@ -405,7 +405,8 @@ bool Instance::CreateDevice() {
         vk::PhysicalDeviceRobustness2FeaturesEXT,
         vk::PhysicalDeviceFragmentShaderInterlockFeaturesEXT,
         vk::PhysicalDevicePipelineCreationCacheControlFeaturesEXT,
-        vk::PhysicalDeviceFragmentShaderBarycentricFeaturesKHR>();
+        vk::PhysicalDeviceFragmentShaderBarycentricFeaturesKHR,
+        vk::PhysicalDeviceShaderFloat16Int8FeaturesKHR>();
     const vk::StructureChain properties_chain =
         physical_device
             .getProperties2<vk::PhysicalDeviceProperties2, vk::PhysicalDeviceDriverProperties,
@@ -493,6 +494,7 @@ bool Instance::CreateDevice() {
     const bool has_fragment_shader_barycentric =
         add_extension(VK_KHR_FRAGMENT_SHADER_BARYCENTRIC_EXTENSION_NAME, is_moltenvk,
                       "the PerVertexKHR attribute is not supported by MoltenVK");
+    const bool has_shader_float16 = add_extension(VK_KHR_SHADER_FLOAT16_INT8_EXTENSION_NAME);
 
     const auto family_properties = physical_device.getQueueFamilyProperties();
     if (family_properties.empty()) {
@@ -556,6 +558,7 @@ bool Instance::CreateDevice() {
         vk::PhysicalDeviceFragmentShaderInterlockFeaturesEXT{},
         vk::PhysicalDevicePipelineCreationCacheControlFeaturesEXT{},
         vk::PhysicalDeviceFragmentShaderBarycentricFeaturesKHR{},
+        vk::PhysicalDeviceShaderFloat16Int8FeaturesKHR{},
     };
 
 #define PROP_GET(structName, prop, property) property = properties_chain.get<structName>().prop;
@@ -635,6 +638,14 @@ bool Instance::CreateDevice() {
             device_chain.get<vk::PhysicalDeviceExtendedDynamicState3FeaturesEXT>()
                 .extendedDynamicState3ColorBlendEquation = false;
         }
+
+        loses_blend_state_on_colorless_pipeline =
+            driver_id == vk::DriverIdKHR::eMesaLlvmpipe &&
+            (dynamic_blend_equation || dynamic_color_write_mask);
+        if (loses_blend_state_on_colorless_pipeline) {
+            LOG_INFO(Render_Vulkan, "Setting color blend state again after pipelines without "
+                                    "color attachments because it is being lost on lavapipe.");
+        }
     } else {
         device_chain.unlink<vk::PhysicalDeviceExtendedDynamicState3FeaturesEXT>();
     }
@@ -672,6 +683,12 @@ bool Instance::CreateDevice() {
                  fragment_shader_barycentric)
     } else {
         device_chain.unlink<vk::PhysicalDeviceFragmentShaderBarycentricFeaturesKHR>();
+    }
+
+    if (has_shader_float16) {
+        FEAT_SET(vk::PhysicalDeviceShaderFloat16Int8FeaturesKHR, shaderFloat16, shader_float16)
+    } else {
+        device_chain.unlink<vk::PhysicalDeviceShaderFloat16Int8FeaturesKHR>();
     }
 
 #undef PROP_GET

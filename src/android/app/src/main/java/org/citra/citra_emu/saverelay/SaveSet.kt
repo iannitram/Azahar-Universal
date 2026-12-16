@@ -530,6 +530,23 @@ object SaveMap {
     }
 
     /**
+     * The pending extdata ids that are ready to install: each is in [extdataIds] and this device
+     * already has its extdata folder with Azahar's `metadata`, so [retryPendingExtdata] can write
+     * it. Pending data whose folder is still missing is not ready. The sync hooks ask this before
+     * a checkpoint, because [localFiles] reads a pending copy in preference to the real folder.
+     */
+    fun readyPendingExtdata(fs: SaveFs, titleId: String, extdataIds: List<Long>): List<Long> {
+        val ids = extdataIds.map { AzaharLayout.requireExtdataId(it) }.distinct()
+        return pendingIds(fs, titleId).filter { pendingReady(fs, it, ids) }
+    }
+
+    /** True when pending extdata [e] names one of [ids] and its folder has Azahar's `metadata`. */
+    private fun pendingReady(fs: SaveFs, e: Long, ids: List<Long>): Boolean =
+        e in ids && AzaharLayout.extdataDir(fs, e)?.let {
+            AzaharLayout.hasExtdataMetadata(fs, it)
+        } == true
+
+    /**
      * Writes extdata a pull left pending, once the game has made the title's extdata folder with
      * its `metadata`: for each such id the pending files replace `user/` whole, as a pull would,
      * and that id's pending copy is then deleted; ids whose folder (or `metadata`) is still
@@ -544,11 +561,7 @@ object SaveMap {
         val ids = extdataIds.map { AzaharLayout.requireExtdataId(it) }.distinct()
         recover(fs, id, ids)
         val pending = pendingIds(fs, id)
-        val ready = pending.filter { e ->
-            e in ids && AzaharLayout.extdataDir(fs, e)?.let {
-                AzaharLayout.hasExtdataMetadata(fs, it)
-            } == true
-        }
+        val ready = pending.filter { pendingReady(fs, it, ids) }
         if (ready.isEmpty()) return false
         val swaps = mutableListOf<Swap>()
         val staged = mutableListOf<Triple<IncomingFile, String, () -> InputStream>>()

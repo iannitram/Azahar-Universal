@@ -22,6 +22,7 @@ ConfigureGraphics::ConfigureGraphics(QString gl_renderer, std::span<const QStrin
     ui->graphics_api_combo->setEnabled(!is_powered_on);
     ui->physical_device_combo->setEnabled(!is_powered_on);
     ui->toggle_accurate_mul->setEnabled(!is_powered_on);
+    ui->toggle_fast_precision->setEnabled(!is_powered_on);
     ui->toggle_async_shaders->setEnabled(!is_powered_on);
     ui->toggle_async_present->setEnabled(!is_powered_on);
     ui->toggle_display_refresh_rate_detection->setEnabled(!is_powered_on);
@@ -142,6 +143,7 @@ void ConfigureGraphics::SetConfiguration() {
 
     ui->toggle_hw_shader->setChecked(Settings::values.use_hw_shader.GetValue());
     ui->toggle_accurate_mul->setChecked(Settings::values.shaders_accurate_mul.GetValue());
+    ui->toggle_fast_precision->setChecked(Settings::values.shaders_fast_precision.GetValue());
     ui->toggle_disk_shader_cache->setChecked(Settings::values.use_disk_shader_cache.GetValue());
     ui->toggle_vsync->setChecked(Settings::values.use_vsync.GetValue());
     ui->toggle_limit_frames_ahead_of_gpu->setChecked(
@@ -178,6 +180,8 @@ void ConfigureGraphics::ApplyConfiguration() {
                                              use_hw_shader);
     ConfigurationShared::ApplyPerGameSetting(&Settings::values.shaders_accurate_mul,
                                              ui->toggle_accurate_mul, shaders_accurate_mul);
+    ConfigurationShared::ApplyPerGameSetting(&Settings::values.shaders_fast_precision,
+                                             ui->toggle_fast_precision, shaders_fast_precision);
     ConfigurationShared::ApplyPerGameSetting(&Settings::values.texture_sampling,
                                              ui->texture_sampling_combobox);
     ConfigurationShared::ApplyPerGameSetting(&Settings::values.use_disk_shader_cache,
@@ -214,6 +218,8 @@ void ConfigureGraphics::SetupPerGameUI() {
         ui->graphics_api_group->setEnabled(Settings::values.graphics_api.UsingGlobal());
         ui->toggle_hw_shader->setEnabled(Settings::values.use_hw_shader.UsingGlobal());
         ui->toggle_accurate_mul->setEnabled(Settings::values.shaders_accurate_mul.UsingGlobal());
+        ui->toggle_fast_precision->setEnabled(
+            Settings::values.shaders_fast_precision.UsingGlobal());
         ui->toggle_disk_shader_cache->setEnabled(
             Settings::values.use_disk_shader_cache.UsingGlobal());
         ui->toggle_vsync->setEnabled(ui->toggle_vsync->isEnabled() &&
@@ -261,6 +267,8 @@ void ConfigureGraphics::SetupPerGameUI() {
                                             use_hw_shader);
     ConfigurationShared::SetColoredTristate(
         ui->toggle_accurate_mul, Settings::values.shaders_accurate_mul, shaders_accurate_mul);
+    ConfigurationShared::SetColoredTristate(
+        ui->toggle_fast_precision, Settings::values.shaders_fast_precision, shaders_fast_precision);
     ConfigurationShared::SetColoredTristate(ui->toggle_disk_shader_cache,
                                             Settings::values.use_disk_shader_cache,
                                             use_disk_shader_cache);

@@ -6,6 +6,7 @@ on:
     tags: [ "*" ]
   pull_request:
     branches: [ master ]
+  workflow_dispatch:
 
 permissions:
   id-token: write
@@ -132,6 +133,7 @@ jobs:
         run: ./.ci/linux.sh
 
   macos:
+    if: ${{ github.event_name == 'workflow_dispatch' }} # fork: no macOS CI (owner ruling 2026-12-15, #48); run by hand
     runs-on: 'macos-26'
     env:
       CCACHE_DIR: ${{ github.workspace }}/.ccache

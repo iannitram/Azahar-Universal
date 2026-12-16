@@ -120,18 +120,33 @@ class SyncEngine(
      * on the service gets its open-elsewhere mark written by a checkpoint before it boots (#31).
      */
     fun launch(title: SyncTitle, ui: SyncPrompter): LaunchResult {
+        // A failed background checkpoint left a flag. Its notice is decided after this launch's
+        // own sync, because that sync may already have uploaded the change (#44).
+        val failedFlag = checkpointFailedFile(title)
+        val checkpointFailed = failedFlag.isFile
+        if (checkpointFailed) failedFlag.delete()
+        val result = syncAtLaunch(title, ui)
+        if (checkpointFailed) {
+            when (result.outcome) {
+                // The launch's own pull or push found or put this device's save on the service.
+                "pushed", "noop", "adopted" -> ui.notice(Words.checkpointUploaded(title.name))
+
+                // The service's copy replaced this one; the conflict notices already said so.
+                "pulled", "first_sync" -> Unit
+
+                else -> ui.notice(Words.checkpointFailed(title.name))
+            }
+        }
+        return result
+    }
+
+    private fun syncAtLaunch(title: SyncTitle, ui: SyncPrompter): LaunchResult {
         try {
             tidy(title)
         } catch (e: Exception) {
             log("tidy failed: ${e.javaClass.simpleName}")
             ui.notice(Words.couldNotRead(title.name))
             return LaunchResult(boot = true, pushAtQuit = false, outcome = "unreadable")
-        }
-
-        val failed = checkpointFailedFile(title)
-        if (failed.isFile) {
-            failed.delete()
-            ui.notice(Words.checkpointFailed(title.name))
         }
 
         if (pushWaiting(title)) {
@@ -496,6 +511,8 @@ object Words {
     fun checkpointFailed(game: String) =
         "Couldn't upload $game's save when you left it. The save on this device is unchanged " +
             "and uploads the next time you quit with a connection."
+
+    fun checkpointUploaded(game: String) = "$game's save from when you left it is uploaded now."
 
     fun couldNotRead(game: String) =
         "Couldn't read $game's save folder, so it was not synced. It starts on the save on this device."

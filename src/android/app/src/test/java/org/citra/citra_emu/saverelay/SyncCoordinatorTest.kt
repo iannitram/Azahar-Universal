@@ -87,6 +87,7 @@ class SyncCoordinatorTest {
         val notices = CopyOnWriteArrayList<String>()
         val promptShownLatch = AtomicReference(CountDownLatch(1))
         val noticeShownLatch = AtomicReference(CountDownLatch(1))
+        val dismissedLatch = AtomicReference(CountDownLatch(1))
         private val savingShownLatch = AtomicReference(CountDownLatch(1))
 
         private var activeSelect: ((Int) -> Unit)? = null
@@ -120,6 +121,7 @@ class SyncCoordinatorTest {
             return object : PromptDialogHandle {
                 override fun dismissSilently() {
                     silentlyDismissed++
+                    dismissedLatch.get().countDown()
                     activeDismiss?.invoke()
                 }
             }
@@ -438,6 +440,9 @@ class SyncCoordinatorTest {
         host1.isChangingConfigurations = true
         coordinator.detach(host1)
         host1.isAlive = false
+        // detach may return before the presenting thread dismisses the handle itself (the slot's
+        // handle is only stored after showPrompt returns), so wait for that dismissal first.
+        assertTrue(host1.dismissedLatch.get().await(3, TimeUnit.SECONDS))
         assertEquals(1, host1.silentlyDismissed)
         assertFalse(session.cancelled)
 

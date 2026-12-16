@@ -192,13 +192,36 @@ class SyncEngineTest {
 
         relay.failWith = null
         val ui = FakePrompter()
-        engine.launch(title, ui)
-        assertEquals(listOf(Words.checkpointFailed(title.name)), ui.notices)
+        val result = engine.launch(title, ui)
+        // This launch's own sync uploaded the change, so the notice does not say it is waiting.
+        assertEquals("pushed", result.outcome)
+        assertEquals(listOf(Words.checkpointUploaded(title.name)), ui.notices)
+        assertArrayEquals(
+            "before a failed switch".toByteArray(),
+            service.current!!.files["savedata/main"]
+        )
         assertEquals("tablet", service.mark)
 
         val again = FakePrompter()
         engine.launch(title, again)
         assertTrue(again.notices.isEmpty())
+    }
+
+    @Test
+    fun aFailedCheckpointIsNoticedAsWaitingWhenTheNextStartCannotUploadIt() {
+        consoleHasPushed()
+        bootedOnce()
+        engine.launch(title, FakePrompter())
+        put("$save/main", "before a failed switch".toByteArray())
+        relay.failWith = "io"
+        assertFalse(engine.checkpoint(title).done)
+
+        relay.failWith = null
+        service.reachable = false
+        val ui = FakePrompter()
+        engine.launch(title, ui)
+        assertTrue(ui.notices.contains(Words.checkpointFailed(title.name)))
+        assertFalse(ui.notices.contains(Words.checkpointUploaded(title.name)))
     }
 
     @Test

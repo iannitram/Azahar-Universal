@@ -50,7 +50,7 @@ class SaveSyncPaths(filesDir: File) {
 /**
  * The sync hooks in the running app (#4): when a game starts, its save is pulled before it boots;
  * when it stops, its save is pushed, waited for at most [QUIT_WAIT_MS] when the activity ends or
- * switches games, and kept alive by a foreground service while the push runs.
+ * switches games, and kept alive by an expedited WorkManager job while the push runs.
  *
  * Everything goes through one worker thread, so only one sync runs at a time (save-relay's
  * `docs/android.md`: "One sync at a time"). The hooks do nothing when the build has no
@@ -82,7 +82,7 @@ object SaveSync {
         quitWaitMs = QUIT_WAIT_MS,
         onFallbackNotice = { text -> toast(text) },
         log = { log(it) },
-        keepAlive = ServiceKeepAlive()
+        keepAlive = WorkKeepAlive()
     )
 
     private val hosts = WeakHashMap<AppCompatActivity, AndroidHost>()
@@ -244,8 +244,8 @@ object SaveSync {
     /**
      * Called by the activity as it finishes: waits at most [timeoutMs] for the final push of the
      * game that just stopped, saying "Saving…" first. A push that outlasts the wait carries on in
-     * the background, kept alive by a foreground service; its push-waiting flag makes the next
-     * start push first if it never ends.
+     * the background, kept alive by an expedited WorkManager job; its push-waiting flag makes
+     * the next start push first if it never ends.
      */
     fun awaitQuit(timeoutMs: Long = QUIT_WAIT_MS) =
         coordinator.awaitQuit(timeoutMs) { showSavingToast() }

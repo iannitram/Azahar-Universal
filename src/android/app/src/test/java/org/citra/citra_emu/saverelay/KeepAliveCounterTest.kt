@@ -8,6 +8,9 @@
 
 package org.citra.citra_emu.saverelay
 
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -48,16 +51,28 @@ class KeepAliveCounterTest {
     }
 
     @Test
-    fun awaitIdleReturnsTrueWhenTheLastPushEnds() {
+    fun theLastEndWakesAnAwaitingWaiter() {
         val counter = KeepAliveCounter()
         counter.begin()
-        val ending = Thread {
-            Thread.sleep(50)
-            counter.end()
+        val waitingStates = setOf(Thread.State.WAITING, Thread.State.TIMED_WAITING)
+        val woke = CompletableFuture<Boolean>()
+        val result = AtomicReference<Boolean>()
+        val waiter = Thread {
+            result.set(counter.awaitIdle(30_000))
+            woke.complete(true)
         }
-        ending.start()
-        assertTrue(counter.awaitIdle(2000))
-        ending.join()
+        waiter.start()
+        val ready = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+        while (waiter.state !in waitingStates && System.nanoTime() < ready) {
+            Thread.sleep(1)
+        }
+        val startedAt = System.nanoTime()
+        counter.end()
+        assertTrue("the last end must signal the waiter", woke.get(5, TimeUnit.SECONDS))
+        assertTrue(result.get())
+        val wokeMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt)
+        assertTrue("waited ${wokeMs}ms; without signalAll it waits 30s", wokeMs < 5_000)
+        waiter.join()
     }
 
     @Test

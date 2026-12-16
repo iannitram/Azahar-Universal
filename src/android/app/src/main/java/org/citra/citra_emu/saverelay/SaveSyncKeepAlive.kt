@@ -74,27 +74,66 @@ object KeepAliveWork {
     val counter = KeepAliveCounter()
     const val UNIQUE_NAME = "save-sync-keep-alive"
     const val CEILING_MS = 9 * 60 * 1000L
+
+    /**
+     * Enqueues the keep-alive job. APPEND_OR_REPLACE, never KEEP: with KEEP a begin that lands
+     * while a finishing worker is still RUNNING is dropped (a lost enqueue), and a follow-on
+     * enqueued from inside the running worker would be a no-op. An appended job that runs with
+     * nothing in flight just returns.
+     */
+    fun enqueue() {
+        WorkManager.getInstance(CitraApplication.appContext).enqueueUniqueWork(
+            UNIQUE_NAME,
+            ExistingWorkPolicy.APPEND_OR_REPLACE,
+            OneTimeWorkRequestBuilder<KeepAliveWorker>()
+                .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+                .build()
+        )
+    }
+
+    val scheduler = KeepAliveScheduler(::enqueue)
+}
+
+/**
+ * The keep-alive decisions, free of Android types so a JVM test reaches them. [enqueue] does the
+ * actual unique-work enqueue.
+ */
+class KeepAliveScheduler(private val enqueue: () -> Unit) {
+    /**
+     * Registers a push and enqueues the keep-alive. Every begin enqueues, not only the 0 -> 1 one:
+     * a worker that returned at the ceiling leaves later pushes with no live job.
+     */
+    fun begin() {
+        KeepAliveWork.counter.begin()
+        enqueueQuietly()
+    }
+
+    /**
+     * A wait that ended at the ceiling with pushes still in flight needs one follow-on job, since
+     * this worker is about to return and stop keeping the process alive.
+     */
+    fun afterCeiling(idle: Boolean) {
+        if (!idle) enqueueQuietly()
+    }
+
+    private fun enqueueQuietly() {
+        try {
+            enqueue()
+        } catch (_: Exception) {
+            // The enqueue failed; the push still runs as before.
+        }
+    }
 }
 
 /**
  * A [KeepAlive] backed by an expedited WorkManager job: it keeps the process alive while a push
  * runs. Expedited work may be enqueued from the background, where a foreground service may not.
- * The job starts on the 0 -> 1 transition; [KeepAliveWorker] ends itself once the counter is idle.
+ * Every [begin] enqueues; [KeepAliveWorker] ends itself once the counter is idle.
  */
-class WorkKeepAlive : KeepAlive {
+class WorkKeepAlive(private val scheduler: KeepAliveScheduler = KeepAliveWork.scheduler) :
+    KeepAlive {
     override fun begin() {
-        if (!KeepAliveWork.counter.begin()) return
-        try {
-            WorkManager.getInstance(CitraApplication.appContext).enqueueUniqueWork(
-                KeepAliveWork.UNIQUE_NAME,
-                ExistingWorkPolicy.APPEND_OR_REPLACE,
-                OneTimeWorkRequestBuilder<KeepAliveWorker>()
-                    .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
-                    .build()
-            )
-        } catch (_: Exception) {
-            // The enqueue failed; the push still runs as before.
-        }
+        scheduler.begin()
     }
 
     override fun end() {
@@ -109,7 +148,8 @@ class WorkKeepAlive : KeepAlive {
  */
 class KeepAliveWorker(context: Context, params: WorkerParameters) : Worker(context, params) {
     override fun doWork(): Result {
-        KeepAliveWork.counter.awaitIdle(KeepAliveWork.CEILING_MS)
+        val idle = KeepAliveWork.counter.awaitIdle(KeepAliveWork.CEILING_MS)
+        KeepAliveWork.scheduler.afterCeiling(idle)
         return Result.success()
     }
 

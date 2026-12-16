@@ -18,6 +18,9 @@ import androidx.work.OutOfQuotaPolicy
 import androidx.work.WorkManager
 import androidx.work.Worker
 import androidx.work.WorkerParameters
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 import org.citra.citra_emu.CitraApplication
 import org.citra.citra_emu.R
 
@@ -26,45 +29,43 @@ import org.citra.citra_emu.R
  * 0 -> 1 transition and [awaitIdle] waits for the 1 -> 0 one.
  */
 class KeepAliveCounter {
-    private val lock = Any()
+    private val lock = ReentrantLock()
+    private val idle = lock.newCondition()
     private var count = 0
 
     /** Registers a push; true when it is the first, so the keep-alive must start. */
-    fun begin(): Boolean = synchronized(lock) {
+    fun begin(): Boolean = lock.withLock {
         count++
         count == 1
     }
 
     /** Unregisters a push, never below zero, waking [awaitIdle] when the last one ends. */
     fun end() {
-        synchronized(lock) {
+        lock.withLock {
             if (count > 0) count--
-            if (count == 0) lock.notifyAll()
+            if (count == 0) idle.signalAll()
         }
     }
 
     val busy: Int
-        get() = synchronized(lock) { count }
+        get() = lock.withLock { count }
 
     /**
      * Blocks until no push is in flight or [timeoutMs] passes; true when idle. A wait that is
      * interrupted returns false with the interrupt flag set again.
      */
-    fun awaitIdle(timeoutMs: Long): Boolean {
-        val deadline = System.currentTimeMillis() + timeoutMs
-        synchronized(lock) {
-            while (count > 0) {
-                val remaining = deadline - System.currentTimeMillis()
-                if (remaining <= 0L) return false
-                try {
-                    lock.wait(remaining)
-                } catch (_: InterruptedException) {
-                    Thread.currentThread().interrupt()
-                    return false
-                }
+    fun awaitIdle(timeoutMs: Long): Boolean = lock.withLock {
+        var remainingNanos = TimeUnit.MILLISECONDS.toNanos(timeoutMs)
+        while (count > 0) {
+            if (remainingNanos <= 0L) return false
+            try {
+                remainingNanos = idle.awaitNanos(remainingNanos)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return false
             }
-            return true
         }
+        return true
     }
 }
 

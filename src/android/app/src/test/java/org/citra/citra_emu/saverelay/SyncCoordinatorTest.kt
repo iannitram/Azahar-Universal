@@ -1041,4 +1041,44 @@ class SyncCoordinatorTest {
         session.gameEnded()
         assertTrue(session.done.await(3, TimeUnit.SECONDS))
     }
+
+    @Test
+    fun aResumeBeforeAQueuedCheckpointReachesTheWorkerSendsNothing() {
+        val service = FakeService()
+        val relay = FakeRelay(service)
+        prepareLocal(idA, "local".toByteArray())
+        val coordinator = SyncCoordinator(worker, quitWaitMs = 2000, recreateWaitMs = 500)
+        coordinator.attach(FakeHost())
+        val session = coordinator.open {
+            SessionSetup(
+                titleA,
+                SyncEngine(relay, fs, work, resumeStamp = { coordinator.resumeStamp })
+            )
+        }
+        val booted = AtomicBoolean(false)
+        val emu = Thread { booted.set(session.beforeBoot()) }
+        emu.start()
+        emu.join(3000)
+        assertTrue(booted.get())
+        relay.calls.clear()
+        File(user, "${AzaharLayout.saveDir(idA)}/main").writeBytes("played".toByteArray())
+
+        // The worker is busy with another job; the checkpoint queues behind it. checkpointCurrent
+        // returns after its short wait with the checkpoint still queued, so the stamp it read is
+        // the one from before the resume below.
+        val blocker = CountDownLatch(1)
+        worker.submit { blocker.await(5, TimeUnit.SECONDS) }
+        coordinator.checkpointCurrent(timeoutMs = 50)
+        coordinator.foregrounded()
+        assertEquals(1L, coordinator.resumeStamp)
+        blocker.countDown()
+
+        // The queued checkpoint finds the stamp already moved: it stages nothing and sends nothing.
+        val drained = CountDownLatch(1)
+        worker.submit { drained.countDown() }
+        assertTrue(drained.await(3, TimeUnit.SECONDS))
+        assertTrue(relay.calls.isEmpty())
+        session.gameEnded()
+        assertTrue(session.done.await(3, TimeUnit.SECONDS))
+    }
 }

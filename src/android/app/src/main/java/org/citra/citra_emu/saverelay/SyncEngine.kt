@@ -261,8 +261,8 @@ class SyncEngine(
      * checkpoint then neither writes nor removes the checkpoint-failed flag, so the next quit push
      * (which the still-running game makes) uploads the save ([PushResult.outcome] `"changed"`).
      */
-    fun checkpoint(title: SyncTitle): PushResult {
-        val result = push(title, checkpoint = true)
+    fun checkpoint(title: SyncTitle, queuedStamp: Long = resumeStamp()): PushResult {
+        val result = push(title, checkpoint = true, queuedStamp = queuedStamp)
         val failed = checkpointFailedFile(title)
         if (result.done) {
             failed.delete()
@@ -273,10 +273,14 @@ class SyncEngine(
         return result
     }
 
-    private fun push(title: SyncTitle, checkpoint: Boolean): PushResult {
+    private fun push(
+        title: SyncTitle,
+        checkpoint: Boolean,
+        queuedStamp: Long = resumeStamp()
+    ): PushResult {
         val answer = try {
             tidy(title)
-            if (checkpoint && !stageConsistent(title)) {
+            if (checkpoint && !stageConsistent(title, queuedStamp)) {
                 log("checkpoint discarded: the game resumed or its save changed during the copy")
                 return PushResult(false, "changed")
             }
@@ -315,22 +319,26 @@ class SyncEngine(
     /**
      * Copies the title's save set into [savesDir] and says whether the copy is a consistent
      * snapshot (#38): the resume stamp and a cheap picture of the SOURCE files must be the same
-     * before and after the copy, meaning neither a resume nor the emulator wrote meanwhile. A
-     * torn copy is deleted before it can be pushed. No lock is held across the copy.
+     * before and after the copy, meaning neither a resume nor the emulator wrote meanwhile. The
+     * stamp is [queuedStamp], read when the checkpoint was queued: a resume since then means the
+     * game had already come back before the copy started, so nothing is staged. A torn copy is
+     * deleted before it can be pushed. No lock is held across the copy.
      */
-    private fun stageConsistent(title: SyncTitle): Boolean {
-        val stamp = resumeStamp()
+    private fun stageConsistent(title: SyncTitle, queuedStamp: Long): Boolean {
+        if (resumeStamp() != queuedStamp) return false
         val before = sourceFingerprint(title)
         stage(title)
-        if (resumeStamp() == stamp && sourceFingerprint(title) == before) return true
+        if (resumeStamp() == queuedStamp && sourceFingerprint(title) == before) return true
         savesDir(title).deleteRecursively()
         return false
     }
 
-    /** A cheap picture of the source save set: each file's path, size and mtime, nothing hashed. */
+    /** A picture of the source save set: each file's path, size, mtime and hash. */
     private fun sourceFingerprint(title: SyncTitle): String =
         SaveMap.localFiles(fs, title.titleId, title.extdataIds)
-            .joinToString("\n") { (entry, _) -> "${entry.path}|${entry.size}|${entry.mtime}" }
+            .joinToString("\n") { (entry, _) ->
+                "${entry.path}|${entry.size}|${entry.mtime}|${entry.sha256}"
+            }
 
     /** Finishes a pull that was cut short and writes extdata that waited for its folder. */
     private fun tidy(title: SyncTitle) {

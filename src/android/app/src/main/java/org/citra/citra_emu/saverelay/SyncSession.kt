@@ -540,8 +540,9 @@ class SyncCoordinator(
             if (!booted || cancelled || ended.get() || current !== this || e == null || t == null) {
                 return
             }
+            val queuedStamp = resumeStamp
             val pending = try {
-                worker.submit<PushResult> { e.checkpoint(t) }
+                worker.submit<PushResult> { e.checkpoint(t, queuedStamp) }
             } catch (x: RejectedExecutionException) {
                 log("could not queue checkpoint: ${x.javaClass.simpleName}")
                 return

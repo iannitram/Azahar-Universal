@@ -906,6 +906,36 @@ class SyncEngineTest {
     }
 
     @Test
+    fun aSameSizeSameSecondWriteLandingMidCopyDiscardsTheCheckpoint() {
+        consoleHasPushed()
+        bootedOnce()
+        engine.launch(title, FakePrompter())
+        put("$save/main", "before the write".toByteArray())
+        val mtime = File(user, "$save/main").lastModified()
+        val callsBefore = relay.calls.size
+
+        // Same length and same whole-second mtime: only the content hash tells them apart.
+        val writing = SyncEngine(
+            relay,
+            midCopyFs {
+                File(user, "$save/main").also {
+                    it.writeBytes("after the write!".toByteArray())
+                    it.setLastModified(mtime)
+                }
+            },
+            work
+        )
+        val result = writing.checkpoint(title)
+
+        assertFalse(result.done)
+        assertEquals("changed", result.outcome)
+        assertEquals(callsBefore, relay.calls.size)
+        assertFalse(writing.savesDir(title).exists())
+        assertFalse(writing.checkpointFailedFile(title).isFile)
+        assertArrayEquals("after the write!".toByteArray(), read("$save/main"))
+    }
+
+    @Test
     fun aCheckpointWithNoResumeStillPushes() {
         consoleHasPushed()
         bootedOnce()

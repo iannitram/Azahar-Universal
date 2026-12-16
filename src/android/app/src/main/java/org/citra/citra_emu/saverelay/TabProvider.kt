@@ -28,4 +28,28 @@ internal object TabProvider {
         if (systemDefault != null && !systemDefault.startsWith(FIREFOX_PREFIX)) return systemDefault
         return installed.firstOrNull { !it.startsWith(FIREFOX_PREFIX) }
     }
+
+    /**
+     * Opens the page: with [openTab] when [useTab], else with [openView]. When [openTab] throws
+     * what [notFound] says is "no activity to handle it" (ActivityNotFoundException), the page is
+     * opened with [openView] instead of being dropped (#45, from the review of #51); [openView]'s
+     * own failure reaches the caller. Any other exception from [openTab] passes through.
+     */
+    fun openWithFallback(
+        useTab: Boolean,
+        openTab: () -> Unit,
+        openView: () -> Unit,
+        notFound: (Throwable) -> Boolean
+    ) {
+        if (!useTab) {
+            openView()
+            return
+        }
+        try {
+            openTab()
+        } catch (e: Exception) {
+            if (!notFound(e)) throw e
+            openView()
+        }
+    }
 }

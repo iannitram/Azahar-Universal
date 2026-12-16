@@ -315,6 +315,8 @@
     <string name="use_limit_frames_ahead_of_gpu_description">Limits how many frames ahead of the GPU the emulation thread can be. Enabling can decrease input latency, but may reduce performance.</string>
     <string name="shaders_accurate_mul">Accurate Multiplication</string>
     <string name="shaders_accurate_mul_description">Uses more accurate multiplication in hardware shaders, which may fix some graphical bugs. When enabled, performance will be reduced.</string>
+    <string name="shaders_fast_precision">Fast Precision</string>
+    <string name="shaders_fast_precision_description">Use reduced precision in shaders in exchange for better throughput and efficiency. Can help with performance when upscaling.</string>
     <string name="asynchronous_gpu">Enable Asynchronous GPU Emulation</string>
     <string name="asynchronous_gpu_description">Uses a separate thread to emulate the GPU asynchronously. When enabled, performance will be improved.</string>
     <string name="frame_limit_enable">Limit Speed</string>
@@ -394,6 +396,7 @@
     <string name="simulate_headphones_plugged_description">Simulates whether headphones are plugged in to the emulated 3DS system.</string>
     <string name="audio_input_type">Audio Input Device</string>
     <string name="sound_output_mode">Sound Output Mode</string>
+    <string name="sound_output_mode_surround_description">Note: Surround output requires more processing power than stereo or mono.</string>
 
     <!-- Debug settings strings -->
     <string name="cpu_jit">CPU JIT</string>

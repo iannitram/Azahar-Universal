@@ -7,7 +7,9 @@ package org.citra.citra_emu.saverelay
 
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.ExecutorService
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
@@ -196,6 +198,11 @@ class SyncCoordinator(
         synchronized(lock) { pruneChainLocked() }
     }
 
+    /** Checkpoints the open game when the app goes to the background (#12); see [Session.checkpoint]. */
+    fun checkpointCurrent(timeoutMs: Long = quitWaitMs) {
+        current?.checkpoint(timeoutMs)
+    }
+
     private fun activeHost(): SyncHost? = synchronized(lock) {
         host?.takeIf { !recreating && it.isAlive && !it.isChangingConfigurations }
     }
@@ -211,7 +218,12 @@ class SyncCoordinator(
         while (!isCancelled() && System.nanoTime() < deadline) {
             activeHost()?.let { return it }
             if (!isHostRecreating()) return null
-            Thread.sleep(25)
+            try {
+                Thread.sleep(25)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return null
+            }
         }
         return activeHost()
     }
@@ -357,13 +369,22 @@ class SyncCoordinator(
 
         internal fun isFinished(): Boolean = done.count == 0L
 
-        private fun awaitDoneOrCancel(cancelSignal: CompletableFuture<Void?>, timeoutMs: Long) {
-            if (done.count == 0L || cancelSignal.isDone) return
-            try {
-                CompletableFuture.anyOf(doneFuture, cancelSignal)
-                    .get(timeoutMs, TimeUnit.MILLISECONDS)
-            } catch (_: TimeoutException) {
-            }
+        /** A future that completes when this session is done or [cancelSignal] fires. */
+        private fun doneOrCancel(cancelSignal: CompletableFuture<Void?>): CompletableFuture<*> =
+            CompletableFuture.anyOf(doneFuture, cancelSignal)
+
+        /**
+         * Waits up to [timeoutMs] on [wait] (from [doneOrCancel]). False when the thread was
+         * interrupted, with the interrupt flag set again.
+         */
+        private fun awaitOnce(wait: CompletableFuture<*>, timeoutMs: Long): Boolean = try {
+            wait.get(timeoutMs, TimeUnit.MILLISECONDS)
+            true
+        } catch (_: TimeoutException) {
+            true
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            false
         }
 
         /** The fragment stopped the game (or never got to start it). */
@@ -400,16 +421,27 @@ class SyncCoordinator(
                 val prompter = Prompter(this)
                 prompter.progress(Words.SAVING)
                 for (prev in predecessors) {
+                    val wait = prev.doneOrCancel(cancelFuture)
                     while (!cancelled && current === this && prev.done.count > 0L) {
-                        if (awaitActiveHost { cancelled } == null) return false
-                        prev.awaitDoneOrCancel(cancelFuture, 100L)
+                        if (awaitActiveHost { cancelled || current !== this } == null) return false
+                        if (!awaitOnce(wait, 100L)) return false
                     }
                     if (cancelled || current !== this) return false
                 }
             }
+            // Also when nothing is ahead of this session: a cancel or supersede that landed
+            // after `started` must not reach the worker.
+            if (cancelled || current !== this) return false
             val prompter = Prompter(this)
             val result = try {
                 worker.submit<LaunchResult> {
+                    if (cancelled || current !== this) {
+                        return@submit LaunchResult(
+                            boot = false,
+                            pushAtQuit = false,
+                            outcome = "cancelled_before_pull"
+                        )
+                    }
                     val setup = prepare()
                     if (setup == null) {
                         return@submit LaunchResult(
@@ -482,6 +514,36 @@ class SyncCoordinator(
             }
         }
 
+        /**
+         * On the main thread when the app goes to the background (#12): queues a checkpoint on the
+         * worker, behind any sync in progress, and waits at most [timeoutMs] for it. Only the
+         * open game (booted, not stopped, still the current session) is checkpointed. A push that
+         * outlasts the wait is not stopped: it runs on, and the mark it keeps is what the next
+         * start clears (save-relay#365).
+         */
+        fun checkpoint(timeoutMs: Long) {
+            val e = engine
+            val t = title
+            if (!booted || cancelled || ended.get() || current !== this || e == null || t == null) {
+                return
+            }
+            val pending = try {
+                worker.submit<PushResult> { e.checkpoint(t) }
+            } catch (x: RejectedExecutionException) {
+                log("could not queue checkpoint: ${x.javaClass.simpleName}")
+                return
+            }
+            try {
+                log("checkpoint: ${pending.get(timeoutMs, TimeUnit.MILLISECONDS).outcome}")
+            } catch (_: TimeoutException) {
+                log("checkpoint still running after ${timeoutMs}ms; it finishes in the background")
+            } catch (_: ExecutionException) {
+                log("checkpoint failed")
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
+        }
+
         private fun completeDone() {
             done.countDown()
             doneFuture.complete(null)
@@ -490,6 +552,8 @@ class SyncCoordinator(
     }
 
     private inner class Prompter(private val session: Session) : SyncPrompter {
+        override val isCancelled: Boolean get() = session.cancelled
+
         override fun progress(text: String) {
             val h = activeHost() ?: return
             h.runOnUi {
@@ -570,10 +634,7 @@ class SyncCoordinator(
                         null
                     }
 
-                    else -> {
-                        if (activePrompt === prompt) activePrompt = null
-                        return none
-                    }
+                    else -> return none
                 }
             }
             if (initialHost != null) {

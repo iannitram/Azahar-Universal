@@ -57,6 +57,8 @@ import org.citra.citra_emu.features.settings.ui.SettingsActivity
 import org.citra.citra_emu.features.settings.utils.SettingsFile
 import org.citra.citra_emu.fragments.IndeterminateProgressDialogFragment
 import org.citra.citra_emu.model.Game
+import org.citra.citra_emu.saverelay.BackupsMenu
+import org.citra.citra_emu.saverelay.SaveSync
 import org.citra.citra_emu.utils.BuildUtil
 import org.citra.citra_emu.utils.FileUtil
 import org.citra.citra_emu.utils.GameIconUtils
@@ -743,6 +745,14 @@ class GameAdapter(
             }
 
             dialog.show()
+        }
+
+        val backupsButton = bottomSheetView.findViewById<MaterialButton>(R.id.about_game_backups)
+        backupsButton.visibility =
+            if (SaveSync.canShowBackups(context, game)) View.VISIBLE else View.GONE
+        backupsButton.setOnClickListener {
+            bottomSheetDialog.dismiss()
+            BackupsMenu.show(context, game)
         }
 
         val bottomSheetBehavior = bottomSheetDialog.getBehavior()

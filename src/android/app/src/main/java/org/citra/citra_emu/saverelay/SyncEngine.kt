@@ -29,6 +29,9 @@ enum class ConflictChoice { KEEP_SERVER, KEEP_LOCAL, CANCEL }
  * the person answers, and are never called on the main thread.
  */
 interface SyncPrompter {
+    /** True once the person has stopped the game; the sync then skips work they no longer need. */
+    val isCancelled: Boolean get() = false
+
     /** A line on the "syncing" screen; an empty string clears it. */
     fun progress(text: String)
 
@@ -69,11 +72,12 @@ data class PushResult(val done: Boolean, val outcome: String)
  *   ([pushWaitingFile]), then the pull, which writes this device's open-elsewhere mark;
  * - [quit], after the game has stopped: the push that clears the mark, flagged as waiting until
  *   it succeeds, so the next [launch] pushes first;
- * - [checkpoint], when the app goes to the background: a push that keeps the mark (#12 wires it).
+ * - [checkpoint], when the app goes to the background: a push that keeps the mark (#12).
  *
  * A title's first sync on this device (no sync history in save-relay for it) prefers the
  * service's copy and keeps this device's as a backup (PM ruling on #6, 2026-12-05). Later
- * conflicts are asked ([SyncPrompter.askConflict]) until #6 makes newest-wins automatic.
+ * conflicts are asked ([SyncPrompter.askConflict]) under [ConflictRule.ASK], the default; the
+ * app runs [ConflictRule.NEWEST_WINS] (#6): the newer copy is kept and the other stays a backup.
  *
  * Calls are not thread-safe: the app runs them one at a time on one worker (`SaveSync`).
  */
@@ -81,7 +85,9 @@ class SyncEngine(
     private val relay: RelayClient,
     private val fs: SaveFs,
     private val workDir: File,
-    private val log: (String) -> Unit = {}
+    private val log: (String) -> Unit = {},
+    /** How a conflict is settled: asked (the default, #4) or the newer copy wins (#6). */
+    private val conflicts: ConflictRule = ConflictRule.ASK
 ) {
     fun titleDir(title: SyncTitle): File = File(workDir, title.titleId)
 
@@ -104,10 +110,14 @@ class SyncEngine(
         pushWaitingFile(title).delete()
     }
 
+    /** Written when a checkpoint fails; the next launch shows its notice and removes it (#12). */
+    fun checkpointFailedFile(title: SyncTitle): File = File(titleDir(title), "checkpoint-failed")
+
     /**
      * Before the game boots: brings the save on this device up to date. Always returns
      * [LaunchResult.boot] true unless the person cancelled; offline, failures and refusals start
-     * the game on this device's save with a notice (M6).
+     * the game on this device's save with a notice (M6). A title never started here with no save
+     * on the service gets its open-elsewhere mark written by a checkpoint before it boots (#31).
      */
     fun launch(title: SyncTitle, ui: SyncPrompter): LaunchResult {
         try {
@@ -116,6 +126,12 @@ class SyncEngine(
             log("tidy failed: ${e.javaClass.simpleName}")
             ui.notice(Words.couldNotRead(title.name))
             return LaunchResult(boot = true, pushAtQuit = false, outcome = "unreadable")
+        }
+
+        val failed = checkpointFailedFile(title)
+        if (failed.isFile) {
+            failed.delete()
+            ui.notice(Words.checkpointFailed(title.name))
         }
 
         if (pushWaiting(title)) {
@@ -183,22 +199,35 @@ class SyncEngine(
                         return LaunchResult(true, true, "conflict_again")
                     }
                     if (answer.local?.revision == null) {
+                        if (ui.isCancelled) {
+                            // Stopped during the first pull: skip the resolving pull and apply.
+                            // The quit push still runs and clears the mark that pull wrote.
+                            return LaunchResult(false, true, "cancelled_first_sync")
+                        }
                         // First sync of this title on this device: the service's copy wins and
                         // this device's goes to the backups (PM ruling, #6).
                         firstSync = true
                         resolve = KEEP_SERVER
                         continue
                     }
-                    resolve = when (ui.askConflict(title.name, answer.server, answer.local)) {
-                        ConflictChoice.KEEP_SERVER -> KEEP_SERVER
+                    resolve = when (conflicts) {
+                        // #6: the newer copy is kept, the other one stays in save-relay's backups.
+                        ConflictRule.NEWEST_WINS -> Conflict.resolve(answer.server, answer.local)
+                            .also { ui.notice(Words.conflictKept(title.name, it == KEEP_LOCAL)) }
 
-                        ConflictChoice.KEEP_LOCAL -> KEEP_LOCAL
+                        ConflictRule.ASK -> when (
+                            ui.askConflict(title.name, answer.server, answer.local)
+                        ) {
+                            ConflictChoice.KEEP_SERVER -> KEEP_SERVER
 
-                        ConflictChoice.CANCEL -> return LaunchResult(
-                            false,
-                            false,
-                            "conflict_cancel"
-                        )
+                            ConflictChoice.KEEP_LOCAL -> KEEP_LOCAL
+
+                            ConflictChoice.CANCEL -> return LaunchResult(
+                                false,
+                                false,
+                                "conflict_cancel"
+                            )
+                        }
                     }
                 }
 
@@ -217,11 +246,21 @@ class SyncEngine(
     }
 
     /**
-     * When the app goes to the background with the game open: a push that keeps the mark.
-     * Not wired yet: the background checkpoint is #12, which calls this from the activity's
-     * pause path under the same one-at-a-time rule.
+     * When the app goes to the background with the game open: a push that keeps the mark (#12,
+     * called by `SaveSync` when the emulation screen stops). A failure leaves the mark and the
+     * local save as they were and is noticed at the next launch; a later success clears it.
      */
-    fun checkpoint(title: SyncTitle): PushResult = push(title, checkpoint = true)
+    fun checkpoint(title: SyncTitle): PushResult {
+        val result = push(title, checkpoint = true)
+        val failed = checkpointFailedFile(title)
+        if (result.done) {
+            failed.delete()
+        } else if (result.outcome != "not_set_up") {
+            failed.parentFile?.mkdirs()
+            failed.writeText("${title.titleId}\n")
+        }
+        return result
+    }
 
     private fun push(title: SyncTitle, checkpoint: Boolean): PushResult {
         val answer = try {
@@ -277,8 +316,46 @@ class SyncEngine(
             RelayAnswer(ok = false, errorCode = "io")
         }
         if (status.notSetUp) return inert()
-        if (status.ok && status.server != null) ui.notice(Words.startOnceFirst(title.name))
+        if (status.ok && status.server != null) {
+            ui.notice(Words.startOnceFirst(title.name))
+        } else if (status.ok) {
+            // No save on the service either: a checkpoint (a push that keeps the mark) writes
+            // this device's open-elsewhere mark before the game starts (#31). Nothing is pulled.
+            if (checkpoint(title).outcome == "not_set_up") return inert()
+        }
         return LaunchResult(boot = true, pushAtQuit = true, outcome = "not_started_yet")
+    }
+
+    /** The title's backups, newest first, for the game's menu (#6); null when they cannot be read. */
+    fun backups(title: SyncTitle): List<Backup>? = try {
+        BackupList.parse(relay.history(AzaharLayout.relayGame(title.titleId)))
+    } catch (e: Exception) {
+        log("history failed: ${e.javaClass.simpleName}")
+        null
+    }
+
+    /**
+     * Puts backup [entry] back as the title's newest save (#6): the save set is staged as a launch
+     * would stage it, save-relay's `restore` replaces it (keeping the replaced save, and unsynced
+     * local changes, as backups), and the restored files are written back like a pull's. False
+     * when save-relay refused or the save could not be written; the save here is then unchanged.
+     */
+    fun restoreBackup(title: SyncTitle, entry: String, ui: SyncPrompter): Boolean {
+        val answer = try {
+            tidy(title)
+            stage(title)
+            RelayAnswer.parse(relay.restore(title.manifestJson, savesDir(title).path, entry))
+        } catch (e: Exception) {
+            log("restore failed: ${e.javaClass.simpleName}")
+            RelayAnswer(ok = false, errorCode = "io")
+        }
+        if (!answer.ok) {
+            ui.notice(Words.restoreFailed(title.name, answer.errorMessage))
+            return false
+        }
+        if (!apply(title, ui, firstSync = false, answer = answer)) return false
+        ui.notice(Words.restored(title.name))
+        return true
     }
 
     private fun inert() = LaunchResult(boot = true, pushAtQuit = false, outcome = "not_set_up")
@@ -296,7 +373,12 @@ class SyncEngine(
     }
 
     /** Writes what the pull put in the staged copy into the user folder, whole or not at all. */
-    private fun apply(title: SyncTitle, ui: SyncPrompter, firstSync: Boolean, answer: RelayAnswer) {
+    private fun apply(
+        title: SyncTitle,
+        ui: SyncPrompter,
+        firstSync: Boolean,
+        answer: RelayAnswer
+    ): Boolean {
         try {
             val incoming = stagedFiles(savesDir(title))
             incoming.forEach { AzaharLayout.requireSafeRelative(it.path) }
@@ -321,12 +403,14 @@ class SyncEngine(
             )
             if (firstSync) ui.notice(Words.firstSync(title.name, answer.server?.device))
             result.note(title.name)?.let { ui.notice(it) }
+            return true
         } catch (e: SaveNotFormattedException) {
             ui.notice(Words.startOnceFirst(title.name))
         } catch (e: Exception) {
             log("write failed: ${e.javaClass.simpleName}")
             ui.notice(Words.notWritten(title.name))
         }
+        return false
     }
 
     /** Copies the title's save set out of the user folder into [savesDir], replacing it. */
@@ -409,6 +493,33 @@ object Words {
         "Couldn't write the synced save of $game; the save on this device is unchanged. " +
             "The synced save stays on the service until your next quit moves it to backups."
 
+    fun checkpointFailed(game: String) =
+        "Couldn't upload $game's save when you left it. The save on this device is unchanged " +
+            "and uploads the next time you quit with a connection."
+
     fun couldNotRead(game: String) =
         "Couldn't read $game's save folder, so it was not synced. It starts on the save on this device."
+
+    fun conflictKept(game: String, keptLocal: Boolean): String {
+        val newer = if (keptLocal) "this device" else "the service"
+        val older = if (keptLocal) "the service" else "this device"
+        return "Both changed: $game's save from $newer is newer, so it is kept. " +
+            "The save from $older is kept as a backup."
+    }
+
+    fun restored(game: String) =
+        "Restored $game's backup. The save it replaced is kept as a backup."
+
+    fun restoreFailed(game: String, why: String?): String {
+        val detail = why?.takeIf { it.isNotBlank() }?.let { ": $it" } ?: "."
+        return "Couldn't restore $game's backup$detail The save on this device is unchanged."
+    }
+
+    fun restoreAsk(game: String, backup: String) =
+        "Restore $game's save from $backup? The save on this device is replaced, and the one " +
+            "it replaces is kept as a backup."
+
+    fun backupsFailed(game: String) = "Couldn't read $game's backups."
+
+    fun noBackups(game: String) = "$game has no backups yet."
 }

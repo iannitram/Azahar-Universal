@@ -42,6 +42,19 @@
 
     <!-- Network Settings-->
     <string name="preferences_network">Network</string>
+    <string name="save_sync">Save sync</string>
+    <string name="save_sync_dropbox">Dropbox</string>
+    <string name="save_sync_google_drive">Google Drive</string>
+    <string name="save_sync_nextcloud">Nextcloud</string>
+    <string name="save_sync_not_available">Not available yet</string>
+    <string name="save_sync_not_signed_in">Not signed in</string>
+    <string name="save_sync_signed_in">Signed in</string>
+    <string name="save_sync_signed_in_as">Signed in as %1$s</string>
+    <string name="save_sync_waiting">Waiting for the sign-in in your browser. Come back here when it is done.</string>
+    <string name="save_sync_cancel_sign_in">Cancel sign-in</string>
+    <string name="save_sync_sign_out">Sign out</string>
+    <string name="save_sync_sign_out_description">Your saves on this tablet stay as they are.</string>
+    <string name="save_sync_last_step">Last step</string>
     <string name="web_api_url">Web API URL</string>
     <string name="web_api_url_description">Web API URL for public room functionality</string>
     <string name="network_token">Network Token</string>
@@ -1148,5 +1161,8 @@
     <string name="update_check_channel_description">Which update channel to use when checking for updates.</string>
     <string name="update_check_channel_stable">Stable</string>
     <string name="update_check_channel_prerelease">Prerelease</string>
+
+    <string name="save_backups">Save backups</string>
+    <string name="save_backups_restore">Restore</string>
 
 </resources>

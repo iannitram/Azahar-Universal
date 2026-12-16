@@ -267,6 +267,9 @@ class EmulationActivity : AppCompatActivity() {
     }
 
     override fun onStop() {
+        // Azahar-Universal: checkpoint the save when the app goes to the background (#12). Not
+        // when finishing (onDestroy pushes the quit) or rotating.
+        if (!isFinishing && !isChangingConfigurations) SaveSync.checkpointCurrent()
         secondaryDisplayManager.releasePresentation()
         super.onStop()
     }

@@ -1793,8 +1793,11 @@ class EmulationFragment :
                     TurboHelper.setTurboEnabled(false, false)
                     Thread({
                         Log.debug("[EmulationFragment] Starting emulation thread.")
-                        if (sync?.beforeBoot() != false) NativeLibrary.run(gamePath)
-                        sync?.gameEnded()
+                        try {
+                            if (sync?.beforeBoot() != false) NativeLibrary.run(gamePath)
+                        } finally {
+                            sync?.gameEnded()
+                        }
                     }, "NativeEmulation").start()
                 }
 

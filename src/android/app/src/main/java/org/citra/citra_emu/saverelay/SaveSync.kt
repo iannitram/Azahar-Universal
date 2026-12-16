@@ -9,6 +9,7 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.ViewModelProvider
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -62,12 +63,13 @@ class SaveSyncPaths(filesDir: File) {
  *   [Session.cancel] when the fragment stops the game;
  * - `EmulationActivity`: [attach]/[detach] for dialogs and the syncing line, and
  *   [cancelCurrent]/[awaitQuit] around stopping emulation in `onNewIntent` and `onDestroy`.
- * The background checkpoint (`onPause`, [SyncEngine.checkpoint]) is #12.
+ * - `EmulationActivity.onStop`: [checkpointCurrent] when the app goes to the background (#12).
  */
 object SaveSync {
     const val QUIT_WAIT_MS = 3000L
 
     private const val LINK_CLASS = "org.citra.citra_emu.saverelay.SaveRelayLink"
+    private const val ACCOUNT_CLASS = "org.citra.citra_emu.saverelay.SaveRelayAccount"
 
     private val worker: ExecutorService = Executors.newSingleThreadExecutor { r ->
         Thread(r, "SaveSync").apply { isDaemon = false }
@@ -112,6 +114,31 @@ object SaveSync {
         }
     }
 
+    private var account: AccountRelay? = null
+
+    /** Tells a sign-in in progress whether the settings screen is in front. */
+    @Synchronized
+    fun accountForeground(active: Boolean) {
+        account?.setForeground(active)
+    }
+
+    /** The sign-in screen's calls (#27), or null when this build has no save-relay. */
+    @Synchronized
+    fun accountRelay(context: Context): AccountRelay? {
+        account?.let { return it }
+        if (!isLinked) return null
+        return try {
+            (
+                Class.forName(ACCOUNT_CLASS)
+                    .getConstructor(Context::class.java)
+                    .newInstance(context.applicationContext) as AccountRelay
+                ).also { account = it }
+        } catch (e: Throwable) {
+            log("save-relay sign-in not available: ${e.javaClass.simpleName}")
+            null
+        }
+    }
+
     fun attach(activity: AppCompatActivity) {
         val host = synchronized(hosts) {
             hosts.getOrPut(activity) { AndroidHost(activity) }
@@ -122,6 +149,7 @@ object SaveSync {
     fun detach(activity: AppCompatActivity) {
         val host = synchronized(hosts) { hosts[activity] } ?: return
         coordinator.detach(host)
+        host.dismissNotices()
         if (!activity.isChangingConfigurations || activity.isFinishing) {
             synchronized(hosts) { hosts.remove(activity) }
         }
@@ -137,31 +165,76 @@ object SaveSync {
             coordinator.openNone()
             return null
         }
-        val titleId = try {
-            AzaharLayout.titleId(game.titleId)
-        } catch (e: LayoutException) {
+        if (!hasTitleId(game)) {
             coordinator.openNone()
             return null
         }
-        val name = game.title
-        val gamePath = game.path
         val inner = coordinator.open {
-            val r = relay(context) ?: return@open null
-            val storageInfo = ExheaderReader.storageInfo(gamePath)
-            val t = SyncTitle(
-                titleId,
-                name,
-                ExtdataIds.choose(titleId, storageInfo),
-                exheaderRead = storageInfo != null
-            )
-            val e = SyncEngine(
-                r,
-                DocumentsSaveFs(context.contentResolver, PermissionsHandler.citraDirectory),
-                paths(context).work
-            ) { log(it) }
+            val (t, e) = titleAndEngine(context, game) ?: return@open null
             SessionSetup(t, e)
         }
         return Session(inner)
+    }
+
+    /** True when the game has a 3DS title id, so it has saves to back up (homebrew has none). */
+    private fun hasTitleId(game: Game): Boolean = try {
+        AzaharLayout.titleId(game.titleId)
+        true
+    } catch (e: LayoutException) {
+        false
+    }
+
+    /** The title and the engine that syncs it, the same for a launch and the backups menu (#6). */
+    private fun titleAndEngine(context: Context, game: Game): Pair<SyncTitle, SyncEngine>? {
+        val r = relay(context) ?: return null
+        val titleId = AzaharLayout.titleId(game.titleId)
+        val storageInfo = ExheaderReader.storageInfo(game.path)
+        val t = SyncTitle(
+            titleId,
+            game.title,
+            ExtdataIds.choose(titleId, storageInfo),
+            exheaderRead = storageInfo != null
+        )
+        val e = SyncEngine(
+            r,
+            DocumentsSaveFs(context.contentResolver, PermissionsHandler.citraDirectory),
+            paths(context).work,
+            { log(it) },
+            ConflictRule.NEWEST_WINS
+        )
+        return t to e
+    }
+
+    /** True when the game's menu should offer its save backups: signed in and a 3DS title. */
+    fun canShowBackups(context: Context, game: Game): Boolean =
+        isSignedIn(context) && hasTitleId(game)
+
+    /** The game's backups, newest first, for the menu; [done] runs on the main thread. */
+    fun listBackups(game: Game, done: (List<Backup>?) -> Unit) {
+        val context = CitraApplication.appContext
+        worker.execute {
+            val list = try {
+                titleAndEngine(context, game)?.let { (t, e) -> e.backups(t) }
+            } catch (e: Exception) {
+                log("backups failed: ${e.javaClass.simpleName}")
+                null
+            }
+            mainHandler.post { done(list) }
+        }
+    }
+
+    /** Restores one of the game's backups (#6); the menu's notices show as toasts. */
+    fun restoreBackup(game: Game, entry: String) {
+        val context = CitraApplication.appContext
+        worker.execute {
+            try {
+                val ui = BackupPrompter { toast(it) }
+                titleAndEngine(context, game)?.let { (t, e) -> e.restoreBackup(t, entry, ui) }
+            } catch (e: Exception) {
+                log("restore failed: ${e.javaClass.simpleName}")
+                toast(Words.restoreFailed(game.title, null))
+            }
+        }
     }
 
     /** Cancels any active sync session before stopping or destroying the activity. */
@@ -174,6 +247,12 @@ object SaveSync {
      */
     fun awaitQuit(timeoutMs: Long = QUIT_WAIT_MS) =
         coordinator.awaitQuit(timeoutMs) { showSavingToast() }
+
+    /**
+     * Called by the activity when it stops for the background (not when it finishes or rotates):
+     * a checkpoint push of the open game that keeps the mark, waited for at most [QUIT_WAIT_MS].
+     */
+    fun checkpointCurrent() = coordinator.checkpointCurrent(QUIT_WAIT_MS)
 
     private fun showSavingToast() {
         val show = {
@@ -201,6 +280,9 @@ object SaveSync {
     private class AndroidHost(activity: AppCompatActivity) : SyncHost {
         private val ref = WeakReference(activity)
 
+        // Notice dialogs still showing; touched on the main thread only.
+        private val notices = mutableListOf<AlertDialog>()
+
         override val isAlive: Boolean
             get() = ref.get()?.let { !it.isFinishing && !it.isDestroyed } == true
 
@@ -226,10 +308,24 @@ object SaveSync {
         override fun showNotice(text: String) {
             val a = ref.get() ?: return
             if (a.isFinishing || a.isDestroyed) return
-            MaterialAlertDialogBuilder(a)
+            val dialog = MaterialAlertDialogBuilder(a)
                 .setMessage(text)
                 .setPositiveButton(android.R.string.ok, null)
                 .show()
+            notices += dialog
+            dialog.setOnDismissListener { notices.remove(dialog) }
+        }
+
+        /** Dismisses the notices still open, so a host going away leaves no window behind. */
+        fun dismissNotices() {
+            val open = notices.toList()
+            notices.clear()
+            open.forEach { dialog ->
+                try {
+                    if (dialog.isShowing) dialog.dismiss()
+                } catch (_: Exception) {
+                }
+            }
         }
 
         override fun showPrompt(
@@ -275,4 +371,16 @@ object SaveSync {
             }
         }
     }
+}
+
+/** The backups restore (#6) shows notices; it never asks, so it declines each question. */
+private class BackupPrompter(private val show: (String) -> Unit) : SyncPrompter {
+    override fun progress(text: String) = Unit
+
+    override fun notice(text: String) = show(text)
+
+    override fun askHeld(gameName: String, device: String, since: String) = HeldChoice.CANCEL
+
+    override fun askConflict(gameName: String, server: RelaySide?, local: RelaySide?) =
+        ConflictChoice.CANCEL
 }

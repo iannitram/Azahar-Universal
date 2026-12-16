@@ -130,8 +130,10 @@ class SyncEngine(
             when (result.outcome) {
                 // The launch's own pull or push found or put this device's save on the service.
                 "pushed", "noop", "adopted" -> ui.notice(Words.checkpointUploaded(title.name))
+
                 // The service's copy replaced this one; the conflict notices already said so.
                 "pulled", "first_sync" -> Unit
+
                 else -> ui.notice(Words.checkpointFailed(title.name))
             }
         }
@@ -510,8 +512,7 @@ object Words {
         "Couldn't upload $game's save when you left it. The save on this device is unchanged " +
             "and uploads the next time you quit with a connection."
 
-    fun checkpointUploaded(game: String) =
-        "$game's save from when you left it is uploaded now."
+    fun checkpointUploaded(game: String) = "$game's save from when you left it is uploaded now."
 
     fun couldNotRead(game: String) =
         "Couldn't read $game's save folder, so it was not synced. It starts on the save on this device."

@@ -36,12 +36,24 @@ object SaveSyncScreen {
         }, "save-relay sign-in screen").start()
     }
 
-    /** Opens [url] in a Custom Tab; the default browser only when no Custom Tab provider exists. */
+    /**
+     * Opens [url] in a Custom Tab, Chrome first (#45): the default browser's Custom Tabs service
+     * can be Firefox, which 404s Dropbox's Allow. The default browser only when no Custom Tab
+     * provider fits [TabProvider.choose].
+     */
     fun openPage(activity: Activity, url: String) {
         val uri = Uri.parse(url)
+        val installed = activity.packageManager
+            .queryIntentServices(Intent("android.support.customtabs.action.CustomTabsService"), 0)
+            .map { it.serviceInfo.packageName }
+            .distinct()
+        val systemDefault = CustomTabsClient.getPackageName(activity, null)
+        val pkg = TabProvider.choose(installed, systemDefault)
         try {
-            if (CustomTabsClient.getPackageName(activity, null) != null) {
-                CustomTabsIntent.Builder().build().launchUrl(activity, uri)
+            if (pkg != null) {
+                val tab = CustomTabsIntent.Builder().build()
+                tab.intent.setPackage(pkg)
+                tab.launchUrl(activity, uri)
             } else {
                 activity.startActivity(Intent(Intent.ACTION_VIEW, uri))
             }

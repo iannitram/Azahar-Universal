@@ -50,13 +50,17 @@ object SaveSyncScreen {
         val systemDefault = CustomTabsClient.getPackageName(activity, null)
         val pkg = TabProvider.choose(installed, systemDefault)
         try {
-            if (pkg != null) {
-                val tab = CustomTabsIntent.Builder().build()
-                tab.intent.setPackage(pkg)
-                tab.launchUrl(activity, uri)
-            } else {
-                activity.startActivity(Intent(Intent.ACTION_VIEW, uri))
-            }
+            // A Custom Tab launch that finds no activity falls back to a plain ACTION_VIEW.
+            TabProvider.openWithFallback(
+                useTab = pkg != null,
+                openTab = {
+                    val tab = CustomTabsIntent.Builder().build()
+                    tab.intent.setPackage(pkg)
+                    tab.launchUrl(activity, uri)
+                },
+                openView = { activity.startActivity(Intent(Intent.ACTION_VIEW, uri)) },
+                notFound = { it is ActivityNotFoundException }
+            )
         } catch (e: ActivityNotFoundException) {
             // No browser at all: the sign-in waits until it times out or is cancelled.
         }

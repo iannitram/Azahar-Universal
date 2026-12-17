@@ -21,6 +21,22 @@ interface PromptDialogHandle {
 }
 
 /**
+ * Keeps the process alive while a push runs, so Android does not kill it before the push ends.
+ * [None] does nothing, for callers that do not need it.
+ */
+interface KeepAlive {
+    fun begin()
+    fun end()
+
+    companion object {
+        val None = object : KeepAlive {
+            override fun begin() {}
+            override fun end() {}
+        }
+    }
+}
+
+/**
  * The activity or test harness hosting sync UI. Kept free of Android types so launch, quit,
  * game switch, and rotation handling run in JVM unit tests.
  */
@@ -52,7 +68,8 @@ class SyncCoordinator(
     private val quitWaitMs: Long = 3000L,
     private val recreateWaitMs: Long = 5000L,
     private val onFallbackNotice: (String) -> Unit = {},
-    private val log: (String) -> Unit = {}
+    private val log: (String) -> Unit = {},
+    private val keepAlive: KeepAlive = KeepAlive.None
 ) {
     private val lock = Any()
 
@@ -512,17 +529,20 @@ class SyncCoordinator(
                 log("could not flag the push: ${x.javaClass.simpleName}")
             }
             try {
+                keepAlive.begin()
                 worker.execute {
                     try {
                         log("quit: ${e.quit(t).outcome}")
                     } catch (x: Exception) {
                         log("quit push failed: ${x.javaClass.simpleName}")
                     } finally {
+                        keepAlive.end()
                         completeDone()
                     }
                 }
             } catch (x: Exception) {
                 log("could not queue quit push: ${x.javaClass.simpleName}")
+                keepAlive.end()
                 completeDone()
             }
         }
@@ -542,9 +562,17 @@ class SyncCoordinator(
             }
             val queuedStamp = resumeStamp
             val pending = try {
-                worker.submit<PushResult> { e.checkpoint(t, queuedStamp) }
+                keepAlive.begin()
+                worker.submit<PushResult> {
+                    try {
+                        e.checkpoint(t, queuedStamp)
+                    } finally {
+                        keepAlive.end()
+                    }
+                }
             } catch (x: RejectedExecutionException) {
                 log("could not queue checkpoint: ${x.javaClass.simpleName}")
+                keepAlive.end()
                 return
             }
             try {

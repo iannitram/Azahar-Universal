@@ -25,7 +25,13 @@ extern "C" {
 // sync hooks need all of them, so the fields are handed over as they are and Kotlin decides.
 JNIEXPORT jlongArray JNICALL Java_org_citra_citra_1emu_saverelay_ExheaderReader_nativeStorageInfo(
     JNIEnv* env, [[maybe_unused]] jobject obj, jstring j_path) {
+    if (j_path == nullptr) {
+        return nullptr;
+    }
     const std::string path = GetJString(env, j_path);
+    if (path.empty()) {
+        return nullptr;
+    }
     FileSys::NCCHContainer ncch(path);
     if (ncch.Load() != Loader::ResultStatus::Success) {
         return nullptr;
@@ -37,7 +43,7 @@ JNIEXPORT jlongArray JNICALL Java_org_citra_citra_1emu_saverelay_ExheaderReader_
     }
     const auto& storage = ncch.exheader_header.arm11_system_local_caps.storage_info;
     const std::array<jlong, 8> fields{{
-        static_cast<jlong>((storage.other_attributes >> 1) != 0 ? 1 : 0),
+        static_cast<jlong>(((storage.other_attributes >> 1) & 1) != 0 ? 1 : 0),
         static_cast<jlong>(storage.ext_save_data_id),
         static_cast<jlong>(storage.extdata_id0.Value()),
         static_cast<jlong>(storage.extdata_id1.Value()),
@@ -51,6 +57,9 @@ JNIEXPORT jlongArray JNICALL Java_org_citra_citra_1emu_saverelay_ExheaderReader_
         return nullptr;
     }
     env->SetLongArrayRegion(result, 0, static_cast<jsize>(fields.size()), fields.data());
+    if (env->ExceptionCheck()) {
+        return nullptr;
+    }
     return result;
 }
 

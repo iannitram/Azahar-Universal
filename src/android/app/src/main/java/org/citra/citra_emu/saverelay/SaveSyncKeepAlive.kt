@@ -10,6 +10,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import android.content.pm.ServiceInfo
+import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.work.ExistingWorkPolicy
 import androidx.work.ForegroundInfo
@@ -159,17 +160,23 @@ class KeepAliveWorker(context: Context, params: WorkerParameters) : Worker(conte
         val idle = KeepAliveWork.counter.awaitIdle(KeepAliveWork.CEILING_MS)
         if (!isStopped) {
             KeepAliveWork.scheduler.afterCeiling(idle)
+            return Result.success()
         }
-        return Result.success()
+        return if (KeepAliveWork.counter.busy > 0) Result.retry() else Result.success()
     }
 
     override fun getForegroundInfo(): ForegroundInfo {
         createChannel()
-        return ForegroundInfo(
-            NOTIFICATION_ID,
-            buildNotification(),
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-        )
+        val notification = buildNotification()
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ForegroundInfo(
+                NOTIFICATION_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+            )
+        } else {
+            ForegroundInfo(NOTIFICATION_ID, notification)
+        }
     }
 
     private fun buildNotification(): Notification =

@@ -6,6 +6,7 @@
 package org.citra.citra_emu.saverelay
 
 import java.io.IOException
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 import okhttp3.ConnectionPool
 import okhttp3.Headers
@@ -40,38 +41,51 @@ class RelayHttpAnswer(val status: Int, val headers: String, val body: ByteArray)
  * @param connectTimeoutMs the connect timeout of each request.
  * @param readTimeoutMs the read timeout of each request (between two reads, not the whole body).
  * @param log where a failure's one line goes, or null.
+ * @param callTimeoutMs the overall call timeout of each request.
  */
 private const val HIDDEN_RETRY_AFTER = "X-Relay-Hidden-Retry-After"
 
 private val hideRetryAfter = Interceptor { chain ->
     val response = chain.proceed(chain.request())
     val value = response.header("Retry-After")
-    if (value == null || (response.code != 408 && response.code != 503)) {
-        response
+    val hasHidden = response.header(HIDDEN_RETRY_AFTER) != null
+    if (value != null && (response.code == 408 || response.code == 503)) {
+        response.newBuilder()
+            .removeHeader(HIDDEN_RETRY_AFTER)
+            .removeHeader("Retry-After")
+            .header(HIDDEN_RETRY_AFTER, value)
+            .build()
+    } else if (hasHidden) {
+        response.newBuilder().removeHeader(HIDDEN_RETRY_AFTER).build()
     } else {
-        response.newBuilder().removeHeader("Retry-After").header(HIDDEN_RETRY_AFTER, value).build()
+        response
     }
 }
 
 private val restoreRetryAfter = Interceptor { chain ->
     val response = chain.proceed(chain.request())
     val value = response.header(HIDDEN_RETRY_AFTER)
-    if (value == null) {
+    if (value == null || (response.code != 408 && response.code != 503)) {
         response
     } else {
-        response.newBuilder().removeHeader(HIDDEN_RETRY_AFTER).header("Retry-After", value).build()
+        response.newBuilder()
+            .removeHeader(HIDDEN_RETRY_AFTER)
+            .header("Retry-After", value)
+            .build()
     }
 }
 
 class RelayHttp(
     connectTimeoutMs: Long = 20_000,
     readTimeoutMs: Long = 60_000,
-    private val log: ((String) -> Unit)? = null
+    private val log: ((String) -> Unit)? = null,
+    callTimeoutMs: Long = 5 * 60_000L
 ) {
     private val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(connectTimeoutMs, TimeUnit.MILLISECONDS)
         .readTimeout(readTimeoutMs, TimeUnit.MILLISECONDS)
         .writeTimeout(readTimeoutMs, TimeUnit.MILLISECONDS)
+        .callTimeout(callTimeoutMs, TimeUnit.MILLISECONDS)
         .followRedirects(false)
         .followSslRedirects(false)
         // Off: OkHttp's retry-on-failure flag also re-sends after HTTP 408 (no delaying
@@ -105,6 +119,7 @@ class RelayHttp(
         maxResponseBytes: Long
     ): RelayHttpAnswer? {
         try {
+            val normalizedMethod = method.uppercase(Locale.ROOT)
             val lines = Headers.Builder()
             var contentType = false
             var encoding = false
@@ -119,12 +134,12 @@ class RelayHttp(
                 if (name.equals("Accept-Encoding", true)) encoding = true
                 lines.add(name, value)
             }
-            if (method.equals("POST", true) && !contentType) {
+            if (normalizedMethod == "POST" && !contentType) {
                 lines.add("Content-Type", "application/octet-stream")
             }
             if (!encoding) lines.add("Accept-Encoding", "identity")
             // The type travels in the header above; the body carries none of its own.
-            val requestBody = if (body.isNotEmpty() || method.uppercase() in NEEDS_BODY) {
+            val requestBody = if (body.isNotEmpty() || normalizedMethod in NEEDS_BODY) {
                 body.toRequestBody(null)
             } else {
                 null
@@ -132,7 +147,7 @@ class RelayHttp(
             val request = Request.Builder()
                 .url(url)
                 .headers(lines.build())
-                .method(method, requestBody)
+                .method(normalizedMethod, requestBody)
                 .build()
             client.newCall(request).execute().use { response ->
                 val status = response.code

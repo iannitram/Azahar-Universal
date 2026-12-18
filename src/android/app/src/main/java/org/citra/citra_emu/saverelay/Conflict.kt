@@ -47,7 +47,7 @@ object Conflict {
 
     private fun instant(text: String?): Instant? = text?.let {
         try {
-            OffsetDateTime.parse(it).toInstant()
+            OffsetDateTime.parse(it.trim()).toInstant()
         } catch (e: DateTimeParseException) {
             null
         }

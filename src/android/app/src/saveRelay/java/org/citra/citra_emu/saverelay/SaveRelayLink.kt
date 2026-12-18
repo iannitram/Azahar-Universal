@@ -18,24 +18,26 @@ import org.saverelay.SaveRelay
  * ([SaveSyncPaths]); the sign-in screen (#5) reaches the same instance through [shared].
  */
 class SaveRelayLink(context: Context) : RelayClient {
-    private val relay: SaveRelay = shared(context)
+    private val appContext: Context = context.applicationContext
+
+    private fun relay(): SaveRelay = shared(appContext)
 
     override fun pull(manifestJson: String, savesDir: String, resolve: String?): String =
-        relay.pull(manifestJson, savesDir, resolve)
+        relay().pull(manifestJson, savesDir, resolve)
 
     override fun push(manifestJson: String, savesDir: String, resolve: String?): String =
-        relay.push(manifestJson, savesDir, resolve)
+        relay().push(manifestJson, savesDir, resolve)
 
     override fun checkpoint(manifestJson: String, savesDir: String, resolve: String?): String =
-        relay.checkpoint(manifestJson, savesDir, resolve)
+        relay().checkpoint(manifestJson, savesDir, resolve)
 
     override fun status(manifestJson: String, savesDir: String): String =
-        relay.status(manifestJson, savesDir)
+        relay().status(manifestJson, savesDir)
 
-    override fun history(game: String): String = relay.history(game)
+    override fun history(game: String): String = relay().history(game)
 
     override fun restore(manifestJson: String, savesDir: String, entry: String): String =
-        relay.restore(manifestJson, savesDir, entry)
+        relay().restore(manifestJson, savesDir, entry)
 
     companion object {
         private var instance: SaveRelay? = null
@@ -53,8 +55,11 @@ class SaveRelayLink(context: Context) : RelayClient {
                 FileCredentialStore(paths.credentials),
                 RelayHttp(log = { Log.warning("[SaveSync] $it") })
             )
-            return SaveRelay(files.path, paths.data.path, paths.config.path, null, host)
-                .also { instance = it }
+            val created = SaveRelay(files.path, paths.data.path, paths.config.path, null, host)
+            if (created.isReady) {
+                instance = created
+            }
+            return created
         }
     }
 }

@@ -31,8 +31,13 @@
 
 # save-relay: its JNI glue looks these up by name (methods of SaveRelayHost, SaveRelayResponse's fields)
 -keep class org.saverelay.** { *; }
+-keep class * implements org.saverelay.SaveRelayHost { *; }
 
 # Save sync: SaveSync and GameLibraryDialog find save-relay bridges by name (linked builds only)
 -keep class org.citra.citra_emu.saverelay.SaveRelayLink { <init>(android.content.Context); }
 -keep class org.citra.citra_emu.saverelay.SaveRelayAccount { <init>(android.content.Context); }
 -keep class org.citra.citra_emu.saverelay.SaveRelayGameLibrary { <init>(android.content.Context); }
+-keep class org.citra.citra_emu.saverelay.ExheaderReader { native <methods>; }
+-keep class org.citra.citra_emu.saverelay.KeepAliveWorker {
+    public <init>(android.content.Context, androidx.work.WorkerParameters);
+}

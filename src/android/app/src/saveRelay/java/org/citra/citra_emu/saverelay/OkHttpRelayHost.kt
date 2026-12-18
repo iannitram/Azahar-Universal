@@ -20,13 +20,23 @@ class OkHttpRelayHost(
     private val credentials: FileCredentialStore,
     private val network: RelayHttp
 ) : SaveRelayHost {
-    override fun credentialGet(account: String): ByteArray? =
+    override fun credentialGet(account: String): ByteArray? = try {
         credentials.get(account)?.toByteArray(StandardCharsets.UTF_8)
+    } catch (_: Exception) {
+        null
+    }
 
-    override fun credentialSet(account: String, secret: String): Boolean =
+    override fun credentialSet(account: String, secret: String): Boolean = try {
         credentials.set(account, secret)
+    } catch (_: Exception) {
+        false
+    }
 
-    override fun credentialDelete(account: String): Boolean = credentials.delete(account)
+    override fun credentialDelete(account: String): Boolean = try {
+        credentials.delete(account)
+    } catch (_: Exception) {
+        false
+    }
 
     override fun http(
         method: String,

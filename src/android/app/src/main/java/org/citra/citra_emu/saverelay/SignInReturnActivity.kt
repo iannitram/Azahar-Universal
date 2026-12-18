@@ -12,25 +12,30 @@ import org.citra.citra_emu.features.settings.ui.SettingsActivity
 
 /**
  * The browser's way back from a sign-in (`docs/android.md`, "Return through a separate activity").
- * It forwards only the link's address to the settings screen the sign-in started from, brought
- * to the front rather than copied, and finishes. It calls no save-relay code, so it is in every
- * build; the manifest gives it the `BROWSABLE` filter for [SCHEME].
+ * It brings the settings screen the sign-in started from back to the front rather than copying it,
+ * and finishes. It calls no save-relay code, so it is in every build; the manifest gives it the
+ * `BROWSABLE` filter for [SCHEME].
  */
 class SignInReturnActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val link = intent?.data
-        if (link != null && link.scheme == SCHEME && link.host == HOST) {
-            startActivity(
-                Intent(this, SettingsActivity::class.java)
-                    .setData(link)
-                    .putExtra(SettingsActivity.ARG_MENU_TAG, CitraSettings.SECTION_SAVE_SYNC)
-                    .addFlags(
-                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                            Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                            Intent.FLAG_ACTIVITY_NEW_TASK
-                    )
-            )
+        val isReturn = intent?.action == Intent.ACTION_VIEW &&
+            link != null &&
+            link.scheme.equals(SCHEME, ignoreCase = true) &&
+            link.host.equals(HOST, ignoreCase = true)
+        if (isReturn) {
+            runCatching {
+                startActivity(
+                    Intent(this, SettingsActivity::class.java)
+                        .putExtra(SettingsActivity.ARG_MENU_TAG, CitraSettings.SECTION_SAVE_SYNC)
+                        .addFlags(
+                            Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                                Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                                Intent.FLAG_ACTIVITY_NEW_TASK
+                        )
+                )
+            }
         }
         finish()
     }

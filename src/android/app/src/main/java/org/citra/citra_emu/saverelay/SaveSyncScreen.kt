@@ -9,16 +9,23 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.DialogInterface
 import android.content.Intent
+import android.graphics.Color
 import android.net.Uri
 import android.text.InputType
 import android.text.method.PasswordTransformationMethod
 import android.view.View
+import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
 import androidx.browser.customtabs.CustomTabsClient
 import androidx.browser.customtabs.CustomTabsIntent
+import com.google.android.material.color.MaterialColors
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import java.lang.ref.WeakReference
 import java.util.Locale
 import org.citra.citra_emu.R
 import org.citra.citra_emu.features.settings.ui.SettingsActivity
@@ -61,10 +68,12 @@ object SaveSyncScreen {
      * answers, so they never run on the main thread.
      */
     fun <T> run(activity: Activity, step: () -> T, done: (T) -> Unit) {
+        val ref = WeakReference(activity)
         Thread({
             val result = step()
-            activity.runOnUiThread {
-                if (!activity.isFinishing && !activity.isDestroyed) {
+            val target = ref.get() ?: return@Thread
+            target.runOnUiThread {
+                if (!target.isFinishing && !target.isDestroyed) {
                     done(result)
                 }
             }
@@ -99,10 +108,18 @@ object SaveSyncScreen {
                 openView = { activity.startActivity(Intent(Intent.ACTION_VIEW, uri)) },
                 notFound = { it is ActivityNotFoundException || it is SecurityException }
             )
-        } catch (e: ActivityNotFoundException) {
-            // No browser at all: the sign-in waits until it times out or is cancelled.
-        } catch (e: SecurityException) {
-            // Blocked by profile/device policy: sign-in waits until it times out or is cancelled.
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(
+                activity.applicationContext,
+                R.string.save_sync_browser_unavailable,
+                Toast.LENGTH_LONG
+            ).show()
+        } catch (_: SecurityException) {
+            Toast.makeText(
+                activity.applicationContext,
+                R.string.save_sync_browser_unavailable,
+                Toast.LENGTH_LONG
+            ).show()
         }
     }
 
@@ -114,12 +131,13 @@ object SaveSyncScreen {
     fun showNextcloudDialog(
         activity: Activity,
         onSubmit: (server: String, user: String, password: String) -> Unit
-    ) {
-        if (activity.isFinishing || activity.isDestroyed) return
+    ): AlertDialog? {
+        if (activity.isFinishing || activity.isDestroyed) return null
         val density = activity.resources.displayMetrics.density
         val padH = (24 * density).toInt()
         val padTop = (16 * density).toInt()
         val gap = (8 * density).toInt()
+        val minTouch = (48 * density).toInt()
 
         val container = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
@@ -131,23 +149,40 @@ object SaveSyncScreen {
         }
         val serverInput = EditText(activity).apply {
             setHint(R.string.save_sync_nextcloud_server_hint)
+            contentDescription = activity.getString(R.string.save_sync_nextcloud_server_hint)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            imeOptions = EditorInfo.IME_ACTION_NEXT
+            minHeight = minTouch
             isSingleLine = true
         }
         val userInput = EditText(activity).apply {
             setHint(R.string.save_sync_nextcloud_user_hint)
+            contentDescription = activity.getString(R.string.save_sync_nextcloud_user_hint)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            imeOptions = EditorInfo.IME_ACTION_NEXT
+            minHeight = minTouch
             isSingleLine = true
         }
         val passwordInput = EditText(activity).apply {
             setHint(R.string.save_sync_nextcloud_password_hint)
+            contentDescription = activity.getString(R.string.save_sync_nextcloud_password_hint)
             isSingleLine = true
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            imeOptions = EditorInfo.IME_ACTION_DONE
+            minHeight = minTouch
             transformationMethod = PasswordTransformationMethod.getInstance()
         }
         val errorView = TextView(activity).apply {
             visibility = View.GONE
             setPadding(0, gap, 0, 0)
+            setTextColor(
+                MaterialColors.getColor(
+                    this,
+                    com.google.android.material.R.attr.colorError,
+                    Color.RED
+                )
+            )
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
 
         container.addView(instructions)
@@ -156,25 +191,39 @@ object SaveSyncScreen {
         container.addView(passwordInput)
         container.addView(errorView)
 
+        val scroll = ScrollView(activity).apply { addView(container) }
+
         val dialog = MaterialAlertDialogBuilder(activity)
             .setTitle(R.string.save_sync_nextcloud)
-            .setView(container)
+            .setView(scroll)
             .setPositiveButton(R.string.save_sync_sign_in, null)
             .setNegativeButton(android.R.string.cancel, null)
             .show()
 
-        dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener {
-            val server = serverInput.text?.toString().orEmpty()
-            val user = userInput.text?.toString().orEmpty()
-            val password = passwordInput.text?.toString().orEmpty()
-            val problem = SaveSyncAccount.validateNextcloud(server, user, password)
-            if (problem != null) {
-                errorView.text = problem
-                errorView.visibility = View.VISIBLE
-            } else {
-                dialog.dismiss()
-                onSubmit(server, user, password)
+        val submit = {
+            if (!activity.isFinishing && !activity.isDestroyed) {
+                val server = serverInput.text?.toString().orEmpty()
+                val user = userInput.text?.toString().orEmpty()
+                val password = passwordInput.text?.toString().orEmpty()
+                val problem = SaveSyncAccount.validateNextcloud(server, user, password)
+                if (problem != null) {
+                    errorView.text = problem
+                    errorView.visibility = View.VISIBLE
+                } else {
+                    dialog.dismiss()
+                    onSubmit(server, user, password)
+                }
             }
         }
+        dialog.getButton(DialogInterface.BUTTON_POSITIVE)?.setOnClickListener { submit() }
+        passwordInput.setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_DONE) {
+                submit()
+                true
+            } else {
+                false
+            }
+        }
+        return dialog
     }
 }

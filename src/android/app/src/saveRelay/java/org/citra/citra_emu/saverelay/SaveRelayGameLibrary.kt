@@ -21,24 +21,24 @@ import org.saverelay.SaveRelayGameFilesEngine
  */
 class SaveRelayGameLibrary(context: Context) : GameLibraryClient {
     private val appContext: Context = context.applicationContext
-    private val relay: SaveRelay = SaveRelayLink.shared(appContext)
+    private fun relay(): SaveRelay = SaveRelayLink.shared(appContext)
 
     override val isAvailable: Boolean = true
 
     override fun gameFilesPlan(appId: String, destDir: String, stateDir: String): String =
-        relay.gameFilesPlan(appId, destDir, stateDir)
+        relay().gameFilesPlan(appId, destDir, stateDir)
 
     override fun gameFilesInstalled(appId: String, destDir: String, stateDir: String): String =
-        relay.gameFilesInstalled(appId, destDir, stateDir)
+        relay().gameFilesInstalled(appId, destDir, stateDir)
 
     override fun gameFilesDownload(appId: String, destDir: String, stateDir: String): String =
-        relay.gameFilesDownload(appId, destDir, stateDir)
+        relay().gameFilesDownload(appId, destDir, stateDir)
 
-    override fun gameFilesProgress(): String = relay.gameFilesProgress()
+    override fun gameFilesProgress(): String = relay().gameFilesProgress()
 
-    override fun gameFilesCancel(): String = relay.gameFilesCancel()
+    override fun gameFilesCancel(): String = relay().gameFilesCancel()
 
-    override fun gameFilesCleanup(stateDir: String): String = relay.gameFilesCleanup(stateDir)
+    override fun gameFilesCleanup(stateDir: String): String = relay().gameFilesCleanup(stateDir)
 
     override fun startDownloadJob(
         appId: String,
@@ -47,7 +47,7 @@ class SaveRelayGameLibrary(context: Context) : GameLibraryClient {
         onProgress: (GameInstallProgress) -> Unit,
         onFinish: (fail: String?, interrupted: Boolean) -> Unit
     ): Boolean {
-        val engine = SaveRelayGameFilesEngine(relay, appId, destDir, stateDir)
+        val engine = SaveRelayGameFilesEngine(relay(), appId, destDir, stateDir)
         val sink = object : GameFilesProgressSink {
             override fun onProgress(done: Long, total: Long) {
                 onProgress(
@@ -79,8 +79,12 @@ class SaveRelayGameLibrary(context: Context) : GameLibraryClient {
 
             override fun sink(): GameFilesProgressSink = sink
         }
-        GameFilesDownload.install(appContext, engine, host)
-        GameFilesDownload.start(appContext)
-        return true
+        return try {
+            GameFilesDownload.install(appContext, engine, host)
+            GameFilesDownload.start(appContext)
+            true
+        } catch (_: Exception) {
+            false
+        }
     }
 }

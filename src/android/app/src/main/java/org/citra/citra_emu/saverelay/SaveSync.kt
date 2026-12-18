@@ -365,10 +365,14 @@ object SaveSync {
         override fun showNotice(text: String) {
             val a = ref.get() ?: return
             if (a.isFinishing || a.isDestroyed) return
-            val dialog = MaterialAlertDialogBuilder(a)
-                .setMessage(text)
-                .setPositiveButton(android.R.string.ok, null)
-                .show()
+            val dialog = try {
+                MaterialAlertDialogBuilder(a)
+                    .setMessage(text)
+                    .setPositiveButton(android.R.string.ok, null)
+                    .show()
+            } catch (_: Exception) {
+                return
+            }
             notices += dialog
             dialog.setOnDismissListener { notices.remove(dialog) }
         }
@@ -376,13 +380,17 @@ object SaveSync {
         override fun showSignInAgainNotice(text: String) {
             val a = ref.get() ?: return
             if (a.isFinishing || a.isDestroyed) return
-            val dialog = MaterialAlertDialogBuilder(a)
-                .setMessage(text)
-                .setPositiveButton(R.string.save_sync_sign_in_again) { _, _ ->
-                    SaveSyncScreen.startSignInAgain(a)
-                }
-                .setNegativeButton(android.R.string.ok, null)
-                .show()
+            val dialog = try {
+                MaterialAlertDialogBuilder(a)
+                    .setMessage(text)
+                    .setPositiveButton(R.string.save_sync_sign_in_again) { _, _ ->
+                        SaveSyncScreen.startSignInAgain(a)
+                    }
+                    .setNegativeButton(android.R.string.ok, null)
+                    .show()
+            } catch (_: Exception) {
+                return
+            }
             notices += dialog
             dialog.setOnDismissListener { notices.remove(dialog) }
         }
@@ -420,7 +428,11 @@ object SaveSync {
             options.getOrNull(2)?.let { text ->
                 builder.setNegativeButton(text) { _, _ -> onSelect(2) }
             }
-            val dialog = builder.show()
+            val dialog = try {
+                builder.show()
+            } catch (_: Exception) {
+                return null
+            }
             return object : PromptDialogHandle {
                 override fun dismissSilently() {
                     a.runOnUiThread {

@@ -10,10 +10,10 @@ import android.content.ContentResolver
 import android.net.Uri
 import android.provider.DocumentsContract
 import java.io.FileNotFoundException
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import org.citra.citra_emu.model.CheapDocument
-import org.citra.citra_emu.utils.FileUtil
 
 /**
  * [SaveFs] over Azahar's user folder, the Storage Access Framework tree the player picked
@@ -30,10 +30,44 @@ class DocumentsSaveFs(private val resolver: ContentResolver, treeUri: Uri) : Sav
         DocumentsContract.getTreeDocumentId(treeUri)
     )
 
-    private fun segments(path: String) = path.split('/').filter { it.isNotEmpty() }
+    private fun validateSegment(name: String) {
+        if (name.isEmpty() || name == "." || name == ".." ||
+            name.any { it == '/' || it == '\\' || it.code < 0x20 }
+        ) {
+            throw FileNotFoundException("unsafe path segment")
+        }
+    }
+
+    private fun segments(path: String): List<String> =
+        path.split('/').filter { it.isNotEmpty() }.onEach { validateSegment(it) }
+
+    private fun listChildren(parent: Uri): List<CheapDocument> {
+        val columns = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE
+        )
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(
+            parent,
+            DocumentsContract.getDocumentId(parent)
+        )
+        val cursor = resolver.query(childrenUri, columns, null, null, null)
+            ?: throw IOException("documents provider returned null cursor")
+        val results = ArrayList<CheapDocument>()
+        cursor.use { c ->
+            while (c.moveToNext()) {
+                val docId = c.getString(0) ?: continue
+                val name = c.getString(1) ?: continue
+                val mime = c.getString(2) ?: ""
+                val docUri = DocumentsContract.buildDocumentUriUsingTree(parent, docId)
+                results += CheapDocument(name, mime, docUri)
+            }
+        }
+        return results
+    }
 
     private fun child(parent: Uri, name: String): CheapDocument? {
-        val children = FileUtil.listFiles(parent)
+        val children = listChildren(parent)
         return children.firstOrNull { it.filename == name }
             ?: children.firstOrNull { it.filename.equals(name, ignoreCase = true) }
     }
@@ -89,7 +123,7 @@ class DocumentsSaveFs(private val resolver: ContentResolver, treeUri: Uri) : Sav
     override fun list(path: String): List<String> {
         val (uri, isDir) = resolve(path) ?: return emptyList()
         if (!isDir) return emptyList()
-        return FileUtil.listFiles(uri).map { it.filename }.sorted()
+        return listChildren(uri).map { it.filename }.sorted()
     }
 
     override fun size(path: String): Long = column(path, DocumentsContract.Document.COLUMN_SIZE)
@@ -102,6 +136,7 @@ class DocumentsSaveFs(private val resolver: ContentResolver, treeUri: Uri) : Sav
 
     override fun openOutput(path: String): OutputStream {
         val names = segments(path)
+        if (names.isEmpty()) throw FileNotFoundException("cannot open root for writing")
         val parent = ensureFolder(names.dropLast(1))
         val existing = child(parent, names.last())
         val uri = when {
@@ -116,15 +151,25 @@ class DocumentsSaveFs(private val resolver: ContentResolver, treeUri: Uri) : Sav
 
             else -> existing.uri
         }
-        return resolver.openOutputStream(uri, "wt") ?: throw FileNotFoundException(path)
+        return try {
+            resolver.openOutputStream(uri, "wt") ?: throw FileNotFoundException(path)
+        } catch (e: Exception) {
+            if (existing == null) {
+                runCatching { DocumentsContract.deleteDocument(resolver, uri) }
+            }
+            throw e
+        }
     }
 
     override fun rename(path: String, newName: String) {
+        if (segments(path).isEmpty()) throw FileNotFoundException("cannot rename root")
+        validateSegment(newName)
         DocumentsContract.renameDocument(resolver, require(path), newName)
             ?: throw FileNotFoundException("cannot rename '$path' to '$newName'")
     }
 
     override fun deleteTree(path: String) {
+        if (segments(path).isEmpty()) throw FileNotFoundException("cannot delete root")
         val uri = resolve(path)?.first ?: return
         if (!DocumentsContract.deleteDocument(resolver, uri)) {
             throw FileNotFoundException("cannot delete '$path'")

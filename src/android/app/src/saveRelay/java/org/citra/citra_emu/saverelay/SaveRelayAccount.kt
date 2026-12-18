@@ -70,9 +70,17 @@ class SaveRelayAccount(context: Context) : AccountRelay {
     @Volatile
     private var mirrorGen = 0
 
-    override fun accountStatus(): String = relay.accountStatus()
+    private inline fun safeRelay(code: String, block: () -> String): String =
+        try {
+            block()
+        } catch (_: Exception) {
+            envelope(code, null)
+        }
+
+    override fun accountStatus(): String = safeRelay("status_failed") { relay.accountStatus() }
 
     override fun signInStart(service: String, openPage: (String) -> Unit): String = try {
+        mirrorSignIn.cancel(mirrorGen)
         gen = signIn.start(service, device = DEVICE) { url -> openPage(url) }
         OK
     } catch (e: LoopbackSignIn.StartException) {
@@ -86,11 +94,12 @@ class SaveRelayAccount(context: Context) : AccountRelay {
     override fun signInCancel() = signIn.cancel(gen)
 
     override fun setupNextcloud(server: String, user: String, password: String): String =
-        relay.setup(server, user, password, device = DEVICE)
+        safeRelay("setup_failed") { relay.setup(server, user, password, device = DEVICE) }
 
-    override fun signOut(): String = relay.signOut()
+    override fun signOut(): String = safeRelay("sign_out_failed") { relay.signOut() }
 
     override fun mirrorSignInStart(service: String, openPage: (String) -> Unit): String = try {
+        signIn.cancel(gen)
         mirrorGen = mirrorSignIn.start(service, device = DEVICE) { url -> openPage(url) }
         OK
     } catch (e: LoopbackSignIn.StartException) {
@@ -103,11 +112,12 @@ class SaveRelayAccount(context: Context) : AccountRelay {
 
     override fun mirrorSignInCancel() = mirrorSignIn.cancel(mirrorGen)
 
-    override fun mirrorOff(): String = relay.mirrorOff()
+    override fun mirrorOff(): String = safeRelay("mirror_off_failed") { relay.mirrorOff() }
 
-    override fun mirrorStatus(): String = relay.mirrorStatus()
+    override fun mirrorStatus(): String =
+        safeRelay("mirror_status_failed") { relay.mirrorStatus() }
 
-    override fun mirrorSync(): String = relay.mirrorSync()
+    override fun mirrorSync(): String = safeRelay("mirror_sync_failed") { relay.mirrorSync() }
 
     override fun setForeground(active: Boolean) {
         signIn.setForeground(active)
@@ -222,21 +232,29 @@ private class MirrorLoopbackSignIn(
             ServerSocket().apply {
                 reuseAddress = true
                 bind(java.net.InetSocketAddress(InetAddress.getByName("127.0.0.1"), port), 4)
+                soTimeout = SIGN_IN_TIMEOUT_MS
             }
         } catch (e: Exception) {
             throw LoopbackSignIn.StartException(
                 "the sign-in's loopback port $port could not be opened (${e.javaClass.simpleName})"
             )
         }
-        server.soTimeout = SIGN_IN_TIMEOUT_MS
         synchronized(lock) {
             if (gen != generation) {
-                server.close()
+                try {
+                    server.close()
+                } catch (_: Exception) {
+                }
                 return gen
             }
             waiting = server
         }
-        Thread({ listen(server, state, gen) }, "save-relay mirror sign-in").start()
+        try {
+            Thread({ listen(server, state, gen) }, "save-relay mirror sign-in").start()
+        } catch (t: Throwable) {
+            cancel(gen)
+            throw t
+        }
         try {
             open(url)
         } catch (t: Throwable) {
@@ -247,11 +265,13 @@ private class MirrorLoopbackSignIn(
     }
 
     fun await(gen: Int): String? {
+        if (gen <= 0) return "cancelled"
         synchronized(lock) {
             while (finished < gen && generation == gen) {
                 try {
                     lock.wait()
-                } catch (e: InterruptedException) {
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
                     return "interrupted"
                 }
             }
@@ -303,13 +323,18 @@ private class MirrorLoopbackSignIn(
     }
 
     private fun serve(server: ServerSocket, state: String, gen: Int): String? {
+        val deadline = System.nanoTime() + SIGN_IN_TIMEOUT_MS * 1_000_000L
         while (true) {
+            val remainingMs = ((deadline - System.nanoTime()) / 1_000_000L).toInt()
+            if (remainingMs <= 0) throw SocketTimeoutException("sign-in timed out")
+            server.soTimeout = remainingMs
             val socket: Socket = server.accept()
             try {
                 socket.soTimeout = REQUEST_TIMEOUT_MS
                 val input = socket.getInputStream()
                 val line = readLine(input)
-                while (readLine(input).isNotEmpty()) {
+                var headerCount = 0
+                while (headerCount++ < MAX_HEADERS && readLine(input).isNotEmpty()) {
                 }
                 val space = line.lastIndexOf(' ')
                 val target = if (line.startsWith("GET ") && space > 4) {
@@ -326,11 +351,19 @@ private class MirrorLoopbackSignIn(
                 }
                 if (err != null) {
                     reply(socket.getOutputStream(), 200, page(words.cancelled))
-                    return queryParam(query, "error_description")?.takeIf { it.isNotEmpty() }
-                        ?: err.ifEmpty { "cancelled" }
+                    val desc = queryParam(query, "error_description")?.takeIf { it.isNotEmpty() }
+                    return if (err.equals("access_denied", ignoreCase = true)) {
+                        err
+                    } else {
+                        desc ?: err.ifEmpty { "cancelled" }
+                    }
                 }
                 reply(socket.getOutputStream(), 200, returnPage())
                 closeQuietly(socket)
+                try {
+                    server.close()
+                } catch (_: Exception) {
+                }
                 if (!waitForNetwork(gen)) return "cancelled"
                 return finish(redirectBase() + target, gen)
             } catch (_: SocketTimeoutException) {
@@ -363,6 +396,7 @@ private class MirrorLoopbackSignIn(
                         try {
                             lock.wait(remaining)
                         } catch (_: InterruptedException) {
+                            Thread.currentThread().interrupt()
                             return error
                         }
                     }
@@ -374,11 +408,15 @@ private class MirrorLoopbackSignIn(
     }
 
     private fun waitForNetwork(gen: Int): Boolean {
+        val deadline = System.nanoTime() + FOREGROUND_TIMEOUT_MS * 1_000_000L
         synchronized(lock) {
             while (!foreground && generation == gen && !cancelled) {
+                val remainingMs = (deadline - System.nanoTime()) / 1_000_000L
+                if (remainingMs <= 0L) return false
                 try {
-                    lock.wait(FOREGROUND_POLL_MS)
+                    lock.wait(minOf(FOREGROUND_POLL_MS, remainingMs))
                 } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
                     return false
                 }
             }
@@ -413,7 +451,9 @@ private class MirrorLoopbackSignIn(
         const val SIGN_IN_TIMEOUT_MS = 15 * 60 * 1000
         const val REQUEST_TIMEOUT_MS = 5000
         const val FOREGROUND_POLL_MS = 500L
+        const val FOREGROUND_TIMEOUT_MS = 2 * 60 * 1000L
         const val MAX_LINE = 8192
+        const val MAX_HEADERS = 64
 
         fun closeQuietly(socket: Socket) {
             try {

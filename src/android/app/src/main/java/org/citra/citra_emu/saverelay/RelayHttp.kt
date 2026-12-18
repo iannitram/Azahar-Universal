@@ -74,12 +74,12 @@ class RelayHttp(
         .writeTimeout(readTimeoutMs, TimeUnit.MILLISECONDS)
         .followRedirects(false)
         .followSslRedirects(false)
-        // Off: OkHttp's retry-on-failure flag also re-sends a request after an HTTP 408 (no delaying
-        // Retry-After), so save-relay would see the second answer, and a MOVE or PUT could reach the
-        // server twice. Every answer goes back unchanged, one request each.
+        // Off: OkHttp's retry-on-failure flag also re-sends after HTTP 408 (no delaying
+        // Retry-After), so save-relay would see the second answer and a MOVE/PUT could hit
+        // the server twice. Every answer goes back unchanged, one request each.
         .retryOnConnectionFailure(false)
-        // No reuse of a pooled connection, which may have gone stale: OkHttp would then fail a MOVE or
-        // MKCOL it cannot safely resend. Every request opens its own connection.
+        // No reuse of a pooled connection, which may have gone stale: OkHttp would fail a
+        // MOVE or MKCOL it cannot safely resend. Every request opens its own connection.
         .connectionPool(ConnectionPool(0, 1, TimeUnit.SECONDS))
         // OkHttp re-sends after a 503 with `Retry-After: 0` whatever the flag says. The network
         // interceptor hides that header from it, the application one puts it back for the caller.

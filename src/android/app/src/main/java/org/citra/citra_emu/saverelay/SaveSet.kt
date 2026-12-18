@@ -464,6 +464,7 @@ object SaveMap {
         // The pending folder is replaced whole: the newly pending ids plus the ones the pull does
         // not carry, which stay as they were.
         val kept = pendingIds(fs, id).filter { it !in byId.keys }
+        val hadPending = fs.exists(pendingSwap(id).target)
         val dropPending = reshapePending(fs, id, newPending, kept, swaps, staged)
         stageAndCommit(fs, id, swaps, dropPending, staged)
         try {
@@ -472,7 +473,7 @@ object SaveMap {
             // Put every old folder back now: a game started with no `00000001/` formats it, and a
             // partial multi-folder swap must not leave save and extdata on different revisions.
             runCatching {
-                rollbackSwaps(fs, id, ids)
+                rollbackSwaps(fs, id, ids, createdPending = !hadPending)
             }.exceptionOrNull()?.let { e.addSuppressed(it) }
             throw e
         }
@@ -675,7 +676,12 @@ object SaveMap {
      * folder that has a [REPLACED_SUFFIX] backup (removing any newly swapped-in target first), then
      * cleans up all staging folders and the commit mark.
      */
-    private fun rollbackSwaps(fs: SaveFs, titleId: String, extdataIds: List<Long>) {
+    private fun rollbackSwaps(
+        fs: SaveFs,
+        titleId: String,
+        extdataIds: List<Long>,
+        createdPending: Boolean = false
+    ) {
         val mark = markPath(titleId)
         val markIds = if (fs.exists(mark)) {
             runCatching {
@@ -701,6 +707,10 @@ object SaveMap {
                     if (!fs.exists(s.target)) {
                         fs.rename(s.replaced, s.name)
                     }
+                } else if (createdPending && s.name == PENDING_NAME &&
+                    fs.exists(s.target) && !fs.isDirectory(s.staging)
+                ) {
+                    fs.deleteTree(s.target)
                 }
                 fs.deleteTree(s.staging)
                 if (fs.exists(s.target)) {

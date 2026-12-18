@@ -9,7 +9,10 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import java.lang.ref.WeakReference
+import java.util.concurrent.atomic.AtomicBoolean
 import org.citra.citra_emu.R
 import org.citra.citra_emu.model.Game
 
@@ -18,22 +21,42 @@ import org.citra.citra_emu.model.Game
  * question before any restore. The lists are read and restored on the sync worker (`SaveSync`).
  */
 object BackupsMenu {
+    private val loading = AtomicBoolean(false)
+
     fun show(context: Context, game: Game) {
+        if (!loading.compareAndSet(false, true)) return
+        val appContext = context.applicationContext
+        val ref = WeakReference(context)
+        val progress: AlertDialog? = if (isActivityAlive(context)) {
+            runCatching {
+                MaterialAlertDialogBuilder(context)
+                    .setTitle(R.string.save_backups)
+                    .setMessage(R.string.save_backups_loading)
+                    .setCancelable(true)
+                    .show()
+            }.getOrNull()
+        } else {
+            null
+        }
         SaveSync.listBackups(game) { backups ->
+            loading.set(false)
+            runCatching { progress?.dismiss() }
+            val uiContext = ref.get()
             when {
-                backups == null -> toast(context, Words.backupsFailed(game.title))
+                backups == null -> toast(appContext, Words.backupsFailed(game.title))
 
-                backups.isEmpty() -> toast(context, Words.noBackups(game.title))
+                backups.isEmpty() -> toast(appContext, Words.noBackups(game.title))
 
-                else -> {
-                    if (!isActivityAlive(context)) return@listBackups
-                    MaterialAlertDialogBuilder(context)
-                        .setTitle(R.string.save_backups)
-                        .setItems(backups.map { it.label() }.toTypedArray()) { _, which ->
-                            confirm(context, game, backups[which])
-                        }
-                        .setNegativeButton(android.R.string.cancel, null)
-                        .show()
+                uiContext != null && isActivityAlive(uiContext) -> {
+                    runCatching {
+                        MaterialAlertDialogBuilder(uiContext)
+                            .setTitle(R.string.save_backups)
+                            .setItems(backups.map { it.label() }.toTypedArray()) { _, which ->
+                                confirm(uiContext, game, backups[which])
+                            }
+                            .setNegativeButton(android.R.string.cancel, null)
+                            .show()
+                    }
                 }
             }
         }
@@ -41,14 +64,18 @@ object BackupsMenu {
 
     private fun confirm(context: Context, game: Game, backup: Backup) {
         if (!isActivityAlive(context)) return
-        MaterialAlertDialogBuilder(context)
-            .setTitle(R.string.save_backups)
-            .setMessage(Words.restoreAsk(game.title, backup.label()))
-            .setPositiveButton(R.string.save_backups_restore) { _, _ ->
-                SaveSync.restoreBackup(game, backup.entry)
-            }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
+        val appContext = context.applicationContext
+        runCatching {
+            MaterialAlertDialogBuilder(context)
+                .setTitle(R.string.save_backups)
+                .setMessage(Words.restoreAsk(game.title, backup.label()))
+                .setPositiveButton(R.string.save_backups_restore) { _, _ ->
+                    toast(appContext, appContext.getString(R.string.save_backups_restoring))
+                    SaveSync.restoreBackup(game, backup.entry)
+                }
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
+        }
     }
 
     private fun isActivityAlive(context: Context): Boolean {

@@ -99,7 +99,9 @@ class SyncCoordinator(
     /** The resume count an engine reads while checkpointing the open game (#38). */
     val resumeStamp: Long get() = resumes.get()
 
-    /** The app came back to the front; only counted with a game open so no-session resumes are free. */
+    /**
+     * The app came back to the front; only counted with a game open so no-session resumes are free.
+     */
     fun foregrounded() {
         if (current != null) resumes.incrementAndGet()
     }
@@ -229,7 +231,14 @@ class SyncCoordinator(
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
         for (session in toWait) {
             val remainingMs = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime())
-            if (remainingMs <= 0L || !session.done.await(remainingMs, TimeUnit.MILLISECONDS)) {
+            val finished = try {
+                remainingMs > 0L && session.done.await(remainingMs, TimeUnit.MILLISECONDS)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                log("quit wait interrupted; push stays flagged for next start")
+                return
+            }
+            if (!finished) {
                 log("final push still running after ${timeoutMs}ms; it is flagged for next start")
                 return
             }
@@ -237,7 +246,10 @@ class SyncCoordinator(
         synchronized(lock) { pruneChainLocked() }
     }
 
-    /** Checkpoints the open game when the app goes to the background (#12); see [Session.checkpoint]. */
+    /**
+     * Checkpoints the open game when the app goes to the background (#12); see
+     * [Session.checkpoint].
+     */
     fun checkpointCurrent(timeoutMs: Long = quitWaitMs) {
         current?.checkpoint(timeoutMs)
     }
@@ -309,7 +321,17 @@ class SyncCoordinator(
                 if (shouldCancel) prompt.answer.complete(prompt.none)
             }
         )
-        if (handle == null) return
+        if (handle == null) {
+            val shouldCancel = synchronized(lock) {
+                slot.active = false
+                if (prompt.slot === slot) prompt.slot = null
+                val stillWaiting = !recreating && !targetHost.isChangingConfigurations
+                if (stillWaiting && activePrompt === prompt) activePrompt = null
+                stillWaiting
+            }
+            if (shouldCancel) prompt.answer.complete(prompt.none)
+            return
+        }
         val dismissImmediately = synchronized(lock) {
             val valid = !recreating &&
                 slot.active &&
@@ -473,8 +495,9 @@ class SyncCoordinator(
             // after `started` must not reach the worker.
             if (cancelled || current !== this) return false
             val prompter = Prompter(this)
+            var pendingLaunch: java.util.concurrent.Future<LaunchResult>? = null
             val result = try {
-                worker.submit<LaunchResult> {
+                val future = worker.submit<LaunchResult> {
                     if (cancelled || current !== this) {
                         return@submit LaunchResult(
                             boot = false,
@@ -497,6 +520,13 @@ class SyncCoordinator(
                             outcome = "disabled"
                         )
                     }
+                    if (cancelled || current !== this || ended.get()) {
+                        return@submit LaunchResult(
+                            boot = false,
+                            pushAtQuit = false,
+                            outcome = "cancelled_before_pull"
+                        )
+                    }
                     title = setup.title
                     engine = setup.engine
                     val launchResult = setup.engine.launch(setup.title, prompter)
@@ -504,9 +534,13 @@ class SyncCoordinator(
                         onSyncSucceeded()
                     }
                     launchResult
-                }.get()
+                }
+                pendingLaunch = future
+                future.get()
             } catch (e: InterruptedException) {
                 Thread.currentThread().interrupt()
+                cancelled = true
+                pendingLaunch?.cancel(false)
                 log("launch sync interrupted")
                 LaunchResult(boot = false, pushAtQuit = title != null, outcome = "interrupted")
             } catch (e: Exception) {
@@ -758,6 +792,10 @@ class SyncCoordinator(
             while (true) {
                 try {
                     return prompt.answer.get(100, TimeUnit.MILLISECONDS)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    completePrompt(prompt, none)
+                    return none
                 } catch (_: TimeoutException) {
                     if (session.cancelled) {
                         completePrompt(prompt, none)

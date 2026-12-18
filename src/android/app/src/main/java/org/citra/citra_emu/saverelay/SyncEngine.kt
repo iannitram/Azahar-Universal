@@ -464,7 +464,9 @@ class SyncEngine(
         return LaunchResult(boot = true, pushAtQuit = true, outcome = "not_started_yet")
     }
 
-    /** The title's backups, newest first, for the game's menu (#6); null when they cannot be read. */
+    /**
+     * The title's backups, newest first, for the game's menu (#6); null when they cannot be read.
+     */
     fun backups(title: SyncTitle): List<Backup>? = try {
         BackupList.parse(relay.history(AzaharLayout.relayGame(title.titleId)))
     } catch (e: Exception) {
@@ -611,7 +613,8 @@ object Words {
     const val SAVING = "Saving your game to the cloud…"
 
     fun offline(game: String) =
-        "No connection: $game starts on the save on this device. It uploads when you quit with a connection."
+        "No connection: $game starts on the save on this device. " +
+            "It uploads when you quit with a connection."
 
     fun failed(game: String, why: String?) =
         "Couldn't sync $game" + (why?.takeIf { it.isNotBlank() }?.let { ": $it" } ?: ".") +
@@ -621,7 +624,8 @@ object Words {
         "Save sync needs you to sign in again. $game starts on the save on this device."
 
     fun playingAnyway(game: String) =
-        "$game is open on another device. Its save there is not loaded here; if both change, you'll be asked which to keep."
+        "$game is open on another device. Its save there is not loaded here; " +
+            "if both change, the newer save is kept and the other is saved as a backup."
 
     fun startOnceFirst(game: String) =
         "$game has a synced save. Start it once here and quit, so Azahar sets up its save; " +
@@ -646,7 +650,8 @@ object Words {
     fun checkpointUploaded(game: String) = "$game's save from when you left it is uploaded now."
 
     fun couldNotRead(game: String) =
-        "Couldn't read $game's save folder, so it was not synced. It starts on the save on this device."
+        "Couldn't read $game's save folder, so it was not synced. " +
+            "It starts on the save on this device."
 
     fun conflictKept(game: String, keptLocal: Boolean, tied: Boolean = false): String {
         val kept = if (keptLocal) "this device" else "the service"

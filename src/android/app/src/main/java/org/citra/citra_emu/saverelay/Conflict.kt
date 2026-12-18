@@ -6,6 +6,7 @@
 package org.citra.citra_emu.saverelay
 
 import java.time.Instant
+import java.time.OffsetDateTime
 import java.time.format.DateTimeParseException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -36,7 +37,7 @@ object Conflict {
 
     private fun instant(text: String?): Instant? = text?.let {
         try {
-            Instant.parse(it)
+            OffsetDateTime.parse(it).toInstant()
         } catch (e: DateTimeParseException) {
             null
         }
@@ -50,9 +51,12 @@ data class Backup(val entry: String, val device: String, val time: String)
 fun Backup.label(): String = "$device, " + time.replace('T', ' ').removeSuffix("Z") + " UTC"
 
 object BackupList {
+    /** Maximum backups shown per game (SPEC M12). */
+    const val MAX_BACKUPS = 10
+
     /**
-     * The backups in save-relay's `history` answer, newest first (the current save left out).
-     * Null when the answer is an error or does not parse.
+     * The backups in save-relay's `history` answer, newest first (the current save left out),
+     * capped at [MAX_BACKUPS]. Null when the answer is an error or does not parse.
      */
     fun parse(line: String): List<Backup>? {
         val root = try {
@@ -70,7 +74,7 @@ object BackupList {
                 device = row.text("device") ?: "",
                 time = row.text("time") ?: ""
             )
-        }
+        }.take(MAX_BACKUPS)
     }
 
     private fun JsonObject.text(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull

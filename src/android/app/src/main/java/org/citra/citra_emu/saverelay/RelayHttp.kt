@@ -161,7 +161,9 @@ class RelayHttp(
 
         // The whole body, or at most `max + 1` bytes of it when `max` is not 0.
         fun read(source: BufferedSource, max: Long): ByteArray {
-            val limit = if (max > 0 && max < Long.MAX_VALUE) max + 1 else Long.MAX_VALUE
+            require(max >= 0) { "maxResponseBytes must be non-negative" }
+            val ceiling = Int.MAX_VALUE.toLong()
+            val limit = if (max > 0 && max < ceiling) max + 1 else ceiling
             val out = Buffer()
             var total = 0L
             while (total < limit) {

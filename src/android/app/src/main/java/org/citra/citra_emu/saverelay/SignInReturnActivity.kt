@@ -7,6 +7,7 @@ package org.citra.citra_emu.saverelay
 import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
+import org.citra.citra_emu.features.settings.model.CitraSettings
 import org.citra.citra_emu.features.settings.ui.SettingsActivity
 
 /**
@@ -23,8 +24,11 @@ class SignInReturnActivity : Activity() {
             startActivity(
                 Intent(this, SettingsActivity::class.java)
                     .setData(link)
+                    .putExtra(SettingsActivity.ARG_MENU_TAG, CitraSettings.SECTION_SAVE_SYNC)
                     .addFlags(
-                        Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_NEW_TASK
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                            Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                            Intent.FLAG_ACTIVITY_NEW_TASK
                     )
             )
         }

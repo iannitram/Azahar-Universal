@@ -5,7 +5,9 @@
 
 package org.citra.citra_emu.saverelay
 
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.widget.Toast
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import org.citra.citra_emu.R
@@ -23,18 +25,22 @@ object BackupsMenu {
 
                 backups.isEmpty() -> toast(context, Words.noBackups(game.title))
 
-                else -> MaterialAlertDialogBuilder(context)
-                    .setTitle(R.string.save_backups)
-                    .setItems(backups.map { it.label() }.toTypedArray()) { _, which ->
-                        confirm(context, game, backups[which])
-                    }
-                    .setNegativeButton(android.R.string.cancel, null)
-                    .show()
+                else -> {
+                    if (!isActivityAlive(context)) return@listBackups
+                    MaterialAlertDialogBuilder(context)
+                        .setTitle(R.string.save_backups)
+                        .setItems(backups.map { it.label() }.toTypedArray()) { _, which ->
+                            confirm(context, game, backups[which])
+                        }
+                        .setNegativeButton(android.R.string.cancel, null)
+                        .show()
+                }
             }
         }
     }
 
     private fun confirm(context: Context, game: Game, backup: Backup) {
+        if (!isActivityAlive(context)) return
         MaterialAlertDialogBuilder(context)
             .setTitle(R.string.save_backups)
             .setMessage(Words.restoreAsk(game.title, backup.label()))
@@ -43,6 +49,17 @@ object BackupsMenu {
             }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
+    }
+
+    private fun isActivityAlive(context: Context): Boolean {
+        var current: Context? = context
+        while (current is ContextWrapper) {
+            if (current is Activity) {
+                return !current.isFinishing && !current.isDestroyed
+            }
+            current = current.baseContext
+        }
+        return true
     }
 
     private fun toast(context: Context, text: String) {

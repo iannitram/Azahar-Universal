@@ -4,9 +4,7 @@
 // Azahar-Universal: save-relay save sync (#6).
 //
 // Newest wins on a conflict, the other copy kept as a backup, and the backups restored. Synthetic
-// files, an invented title id and invented devices only (M14). The 10-backup cap is save-relay's
-// (`tests/retention.rs`, `drops_oldest_first`): the fake keeps every backup, so no test here
-// counts to 10.
+// files, an invented title id and invented devices only (M14).
 
 package org.citra.citra_emu.saverelay
 
@@ -129,6 +127,53 @@ class SaveBackupsTest {
 
         assertEquals("pulled", engine.launch(title, ui).outcome)
         assertArrayEquals("console change".toByteArray(), read("$save/main"))
+        assertTrue(
+            ui.notices.contains(Words.conflictKept(title.name, keptLocal = false, tied = true))
+        )
+        assertFalse(ui.notices.any { it.contains("is newer") })
+    }
+
+    @Test
+    fun anUnparseableTimestampKeepsTheServiceCopyWithoutSayingNewer() {
+        bothChanged()
+        relay.localSavedAt = service.now + 1000
+        val brokenTimeRelay = object : RelayClient by relay {
+            override fun pull(manifestJson: String, savesDir: String, resolve: String?): String {
+                val raw = relay.pull(manifestJson, savesDir, resolve)
+                return if (resolve == null) {
+                    raw.replace(service.stamp(service.current!!.time), "not a time")
+                } else {
+                    raw
+                }
+            }
+        }
+        val badTimeEngine =
+            SyncEngine(brokenTimeRelay, fs, work, conflicts = ConflictRule.NEWEST_WINS)
+        val ui = FakePrompter()
+
+        assertEquals("pulled", badTimeEngine.launch(title, ui).outcome)
+        assertArrayEquals("console change".toByteArray(), read("$save/main"))
+        assertTrue(
+            ui.notices.contains(Words.conflictKept(title.name, keptLocal = false, tied = true))
+        )
+        assertFalse(ui.notices.any { it.contains("is newer") })
+    }
+
+    @Test
+    fun conflictTieDetectionHandlesOffsetsAndUnparseableTimes() {
+        val utc = RelaySide("console", "2026-12-14T15:31:12Z", 3L)
+        val offsetSame = RelaySide("tablet", "2026-12-14T08:31:12-07:00", 2L)
+        val later = RelaySide("tablet", "2026-12-14T16:00:00Z", 2L)
+        val invalid = RelaySide("tablet", "not a time", 2L)
+
+        assertTrue(Conflict.isTieOrUnparseable(utc, offsetSame))
+        assertTrue(Conflict.isTieOrUnparseable(utc, invalid))
+        assertTrue(Conflict.isTieOrUnparseable(null, later))
+        assertFalse(Conflict.isTieOrUnparseable(utc, later))
+        assertTrue(Words.conflictKept(title.name, keptLocal = false).contains("is newer"))
+        assertFalse(
+            Words.conflictKept(title.name, keptLocal = false, tied = true).contains("is newer")
+        )
     }
 
     @Test
@@ -186,5 +231,47 @@ class SaveBackupsTest {
         assertArrayEquals(before, read("$save/main"))
         assertEquals(1, ui.notices.size)
         assertTrue(ui.notices.single().startsWith("Couldn't restore"))
+    }
+
+    @Test
+    fun backupLabelNormalizesRfc3339OffsetsAndHandlesBlankFields() {
+        assertEquals(
+            "tablet, 2026-12-14 11:00:00 UTC",
+            Backup("b1", "tablet", "2026-12-14T11:00:00Z").label()
+        )
+        assertEquals(
+            "tablet, 2026-12-14 18:00:00 UTC",
+            Backup("b2", "tablet", "2026-12-14T11:00:00-07:00").label()
+        )
+        assertEquals(
+            "console, 2026-12-14 16:30:00 UTC",
+            Backup("b3", "console", "2026-12-14T18:30:00+02:00").label()
+        )
+        assertEquals(
+            "2026-12-14 11:00:00 UTC",
+            Backup("b4", "", "2026-12-14T11:00:00Z").label()
+        )
+        assertEquals("tablet", Backup("b5", "tablet", "").label())
+        assertEquals("tablet, not a time", Backup("b6", "tablet", "not a time").label())
+        assertEquals("b7", Backup("b7", "", "").label())
+    }
+
+    @Test
+    fun backupListCapsAtTenNewestBackups() {
+        repeat(13) { i ->
+            service.pushFrom(
+                "console",
+                mapOf(
+                    "savedata/main" to "console rev $i".toByteArray(),
+                    "extdata/0000f0e1/a.dat" to ByteArray(4)
+                )
+            )
+        }
+
+        val backups = engine.backups(title)!!
+
+        assertEquals(BackupList.MAX_BACKUPS, backups.size)
+        assertEquals((11 downTo 2).map { "b$it" }, backups.map { it.entry })
+        assertFalse(backups.any { it.entry == "current" })
     }
 }

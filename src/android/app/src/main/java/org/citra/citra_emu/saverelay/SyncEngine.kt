@@ -826,9 +826,8 @@ object Words {
     const val UPLOADING_LAST = "Uploading the save from your last session…"
     const val SAVING = "Saving your game to the cloud…"
 
-    fun offline(game: String) =
-        "No connection: $game starts on the save on this device. " +
-            "It uploads when you quit with a connection."
+    fun offline(game: String) = "No connection: $game starts on the save on this device. " +
+        "It uploads when you quit with a connection."
 
     fun failed(game: String, why: String?) =
         "Couldn't sync $game" + (why?.takeIf { it.isNotBlank() }?.let { ": $it" } ?: ".") +
@@ -863,9 +862,8 @@ object Words {
 
     fun checkpointUploaded(game: String) = "$game's save from when you left it is uploaded now."
 
-    fun couldNotRead(game: String) =
-        "Couldn't read $game's save folder, so it was not synced. " +
-            "It starts on the save on this device."
+    fun couldNotRead(game: String) = "Couldn't read $game's save folder, so it was not synced. " +
+        "It starts on the save on this device."
 
     fun conflictKept(game: String, keptLocal: Boolean, tied: Boolean = false): String {
         val kept = if (keptLocal) "this device" else "the service"
@@ -897,8 +895,7 @@ object Words {
     fun mirrorPending(game: String) =
         "$game's save is uploaded, but your second cloud is behind and will catch up next time."
 
-    fun skippedUnsafeTitle(game: String, reason: String) =
-        "Save sync is skipped for $game. $reason"
+    fun skippedUnsafeTitle(game: String, reason: String) = "Save sync is skipped for $game. $reason"
 
     fun syncedNow(game: String) = "$game's save is up to date."
 

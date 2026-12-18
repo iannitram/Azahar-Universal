@@ -74,12 +74,11 @@ class SaveRelayAccount(context: Context) : AccountRelay {
     @Volatile
     private var mirrorGen = 0
 
-    private inline fun safeRelay(code: String, block: () -> String): String =
-        try {
-            block()
-        } catch (_: Exception) {
-            envelope(code, null)
-        }
+    private inline fun safeRelay(code: String, block: () -> String): String = try {
+        block()
+    } catch (_: Exception) {
+        envelope(code, null)
+    }
 
     override fun accountStatus(): String = safeRelay("status_failed") { relay.accountStatus() }
 
@@ -118,8 +117,7 @@ class SaveRelayAccount(context: Context) : AccountRelay {
 
     override fun mirrorOff(): String = safeRelay("mirror_off_failed") { relay.mirrorOff() }
 
-    override fun mirrorStatus(): String =
-        safeRelay("mirror_status_failed") { relay.mirrorStatus() }
+    override fun mirrorStatus(): String = safeRelay("mirror_status_failed") { relay.mirrorStatus() }
 
     override fun mirrorSync(): String = safeRelay("mirror_sync_failed") { relay.mirrorSync() }
 
@@ -553,10 +551,8 @@ private class MirrorLoopbackSignIn(
                 ?: "save-relay could not sign in"
         }
 
-        fun JsonObject.text(key: String): String? =
-            (this[key] as? JsonPrimitive)?.contentOrNull
+        fun JsonObject.text(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull
 
-        fun JsonObject.bool(key: String): Boolean? =
-            (this[key] as? JsonPrimitive)?.booleanOrNull
+        fun JsonObject.bool(key: String): Boolean? = (this[key] as? JsonPrimitive)?.booleanOrNull
     }
 }

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="save_sync_browser_unavailable">Couldn't open a browser to sign in. Install or enable a web browser and try again.</string>
+    <string name="save_sync_browser_unavailable">Couldn\'t open a browser to sign in. Install or enable a web browser and try again.</string>
     <string name="save_backups_loading">Checking save backups…</string>
     <string name="save_backups_restoring">Restoring backup…</string>
     <string name="save_sync_unavailable">Save sync is not available on this device.</string>

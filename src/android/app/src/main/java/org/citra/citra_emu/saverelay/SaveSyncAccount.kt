@@ -83,11 +83,7 @@ interface AccountRelay {
  * Who this tablet is signed in to: the service, the account save-relay keeps for it, and whether
  * the service currently needs a fresh sign-in (#36).
  */
-data class SignedIn(
-    val service: SyncService,
-    val account: String,
-    val needsSignIn: Boolean = false
-)
+data class SignedIn(val service: SyncService, val account: String, val needsSignIn: Boolean = false)
 
 /** The configured second cloud (mirror), as reported by `accountStatus`'s `data.mirror`. */
 data class MirrorAccount(
@@ -102,10 +98,7 @@ sealed class MirrorStatus {
     data object None : MirrorStatus()
 
     /** Both clouds are in sync. */
-    data class InSync(
-        val primary: SyncService,
-        val secondary: SyncService
-    ) : MirrorStatus()
+    data class InSync(val primary: SyncService, val secondary: SyncService) : MirrorStatus()
 
     /** The second cloud is behind on [behindCount] games, or could not be reached. */
     data class Behind(
@@ -168,8 +161,7 @@ class SaveSyncAccount(
      * Which service the "Sign in again" action should start sign-in for (#36), or null if nobody
      * is signed in.
      */
-    fun signInAgainService(current: SignedIn? = current().signedIn): SyncService? =
-        current?.service
+    fun signInAgainService(current: SignedIn? = current().signedIn): SyncService? = current?.service
 
     /**
      * The second cloud service that can be added for [current] (`save-relay#732`), or null when
@@ -338,10 +330,7 @@ class SaveSyncAccount(
     fun setForeground(active: Boolean) = relay.setForeground(active)
 
     companion object {
-        private data class ParsedAccountStatus(
-            val signedIn: SignedIn?,
-            val mirror: MirrorAccount?
-        )
+        private data class ParsedAccountStatus(val signedIn: SignedIn?, val mirror: MirrorAccount?)
 
         /** The signed-in state in save-relay's `status` answer, or null when not set up. */
         internal fun parseStatus(line: String): SignedIn? = parseAccountStatus(line).signedIn

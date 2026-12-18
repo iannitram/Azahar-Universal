@@ -86,10 +86,7 @@ enum class GameInstallStatus {
 }
 
 /** A 3DS title published for Android (`game-files/<app-id>/android/manifest.json`). */
-data class PublishedGame(
-    val appId: String,
-    val title: String = appId
-)
+data class PublishedGame(val appId: String, val title: String = appId)
 
 /** One row in the Game Library list: status, sizes, free-space check, and any error notice. */
 data class GameLibraryEntry(
@@ -121,17 +118,11 @@ data class GameInstallProgress(
 
 /** Outcome of [GameLibraryController.install]. */
 sealed class GameInstallResult {
-    data class Complete(
-        val appId: String,
-        val bytesTotal: Long,
-        val filesTotal: Long
-    ) : GameInstallResult()
+    data class Complete(val appId: String, val bytesTotal: Long, val filesTotal: Long) :
+        GameInstallResult()
 
-    data class Cancelled(
-        val appId: String,
-        val bytesDone: Long,
-        val bytesTotal: Long
-    ) : GameInstallResult()
+    data class Cancelled(val appId: String, val bytesDone: Long, val bytesTotal: Long) :
+        GameInstallResult()
 
     data class Failed(
         val appId: String,
@@ -555,8 +546,7 @@ class GameLibraryController(
         private val PROTECTED_SEGMENTS = setOf("sdmc", "nintendo 3ds", "sysdata", "extdata")
 
         /** Remote manifest path on either cloud for a 3DS Android game package. */
-        fun remoteManifestPath(appId: String): String =
-            "game-files/$appId$ANDROID_MANIFEST_SUFFIX"
+        fun remoteManifestPath(appId: String): String = "game-files/$appId$ANDROID_MANIFEST_SUFFIX"
 
         /** Per-game install directory inside Azahar's scanned games folder. */
         fun gameInstallDir(gamesRootDir: File, appId: String): File = File(gamesRootDir, appId)
@@ -910,6 +900,5 @@ internal object GameLibraryJson {
     private fun JsonObject.bool(key: String): Boolean? =
         (this[key] as? JsonPrimitive)?.booleanOrNull
 
-    private fun JsonObject.long(key: String): Long? =
-        (this[key] as? JsonPrimitive)?.longOrNull
+    private fun JsonObject.long(key: String): Long? = (this[key] as? JsonPrimitive)?.longOrNull
 }

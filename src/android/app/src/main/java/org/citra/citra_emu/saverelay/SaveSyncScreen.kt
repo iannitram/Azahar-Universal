@@ -7,15 +7,25 @@ package org.citra.citra_emu.saverelay
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.DialogInterface
 import android.content.Intent
 import android.net.Uri
+import android.text.InputType
+import android.text.method.PasswordTransformationMethod
+import android.view.View
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.TextView
 import androidx.browser.customtabs.CustomTabsClient
 import androidx.browser.customtabs.CustomTabsIntent
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import org.citra.citra_emu.R
 
 /**
- * The Android side of the Save sync screen (#27): runs [SaveSyncAccount]'s steps off the main
- * thread and opens the sign-in page in a Custom Tab. The settings screen calls these; without
- * save-relay in the build [account] is null and the screen has no Save sync entry.
+ * The Android side of the Save sync screen (#27, #28, #29): runs [SaveSyncAccount]'s steps off the
+ * main thread, opens the browser sign-in page in a Custom Tab, and presents the Nextcloud
+ * app-password form. The settings screen calls these; without save-relay in the build [account] is
+ * null and the screen has no Save sync entry.
  */
 object SaveSyncScreen {
     /** The account steps, or null when this build has no save-relay. */
@@ -27,7 +37,8 @@ object SaveSyncScreen {
 
     /**
      * Runs [step] on a thread of its own and hands its answer to [done] on the activity's thread.
-     * The steps block while the browser is open, so they never run on the main thread.
+     * The steps block while the browser is open or the server answers, so they never run on the
+     * main thread.
      */
     fun <T> run(activity: Activity, step: () -> T, done: (T) -> Unit) {
         Thread({
@@ -63,6 +74,77 @@ object SaveSyncScreen {
             )
         } catch (e: ActivityNotFoundException) {
             // No browser at all: the sign-in waits until it times out or is cancelled.
+        }
+    }
+
+    /**
+     * Shows the Nextcloud sign-in form (#29): server address, user name, and a hidden app password
+     * field with plain instructions to use an app password from Nextcloud's security settings.
+     * Validates with [SaveSyncAccount.validateNextcloud] before calling [onSubmit].
+     */
+    fun showNextcloudDialog(
+        activity: Activity,
+        onSubmit: (server: String, user: String, password: String) -> Unit
+    ) {
+        val density = activity.resources.displayMetrics.density
+        val padH = (24 * density).toInt()
+        val padTop = (16 * density).toInt()
+        val gap = (8 * density).toInt()
+
+        val container = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(padH, padTop, padH, 0)
+        }
+        val instructions = TextView(activity).apply {
+            setText(R.string.save_sync_nextcloud_instructions)
+            setPadding(0, 0, 0, gap)
+        }
+        val serverInput = EditText(activity).apply {
+            setHint(R.string.save_sync_nextcloud_server_hint)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            isSingleLine = true
+        }
+        val userInput = EditText(activity).apply {
+            setHint(R.string.save_sync_nextcloud_user_hint)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            isSingleLine = true
+        }
+        val passwordInput = EditText(activity).apply {
+            setHint(R.string.save_sync_nextcloud_password_hint)
+            isSingleLine = true
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            transformationMethod = PasswordTransformationMethod.getInstance()
+        }
+        val errorView = TextView(activity).apply {
+            visibility = View.GONE
+            setPadding(0, gap, 0, 0)
+        }
+
+        container.addView(instructions)
+        container.addView(serverInput)
+        container.addView(userInput)
+        container.addView(passwordInput)
+        container.addView(errorView)
+
+        val dialog = MaterialAlertDialogBuilder(activity)
+            .setTitle(R.string.save_sync_nextcloud)
+            .setView(container)
+            .setPositiveButton(R.string.save_sync_sign_in, null)
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+
+        dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener {
+            val server = serverInput.text?.toString().orEmpty()
+            val user = userInput.text?.toString().orEmpty()
+            val password = passwordInput.text?.toString().orEmpty()
+            val problem = SaveSyncAccount.validateNextcloud(server, user, password)
+            if (problem != null) {
+                errorView.text = problem
+                errorView.visibility = View.VISIBLE
+            } else {
+                dialog.dismiss()
+                onSubmit(server, user, password)
+            }
         }
     }
 }

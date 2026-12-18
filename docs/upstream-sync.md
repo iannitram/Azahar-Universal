@@ -52,30 +52,36 @@ List every conflicted file (`git diff --name-only --diff-filter=U` before commit
 
 ## Fork-owned lines and files
 
-Items marked "once #N lands" are not on `master` yet. Drop the mark when the PR merges.
+All items below are on `master` unless noted otherwise.
 
 **App identity (#15)**, on `master` since #18:
 - `src/android/app/build.gradle.kts`: the two `applicationId` lines, `defaultConfig` (`io.github.iannitram.azahar_universal`) and the `googlePlay` flavour (`io.github.iannitram.azahar_universal.googleplay`), with their comments.
-- `src/android/app/src/main/res/values/strings.xml`: `app_name` (`Azahar Universal`) and its comment. Upstream's other strings, translations included, are upstream's.
+- `src/android/app/src/main/res/values/strings.xml`: `app_name` (`Azahar Universal`) and its comment. Upstream's other strings, translations included, are upstream's. Fork UI strings live in fork-only `res/values/save_relay_strings.xml` and `res/values/save_relay_library_strings.xml`.
 
-**CI (#8)**, once #20 lands:
+**CI (#8, #43, #48)**:
 - `.github/workflows/android-fork.yml`: the fork's own Android build. Fork-only file; upstream never touches it.
 - `.github/workflows/stale.yml`: the guard line `if: ${{ github.repository == 'azahar-emu/azahar' }}` on the `stale-issues` job. The rest of the file is upstream's.
 - `.github/workflows/build.yml` and `libretro.yml`: a one-line `if: ${{ github.event_name == 'workflow_dispatch' }}` under each of the jobs `macos` (build.yml) and `libretro-macos`, `libretro-ios`, `libretro-tvos` (libretro.yml), plus `workflow_dispatch:` in build.yml's `on:` block (#48, owner ruling 2026-12-15). Disabled upstream jobs: those four. When upstream edits these jobs, keep upstream's body and our `if:` line.
 
-**save-relay wiring (#2)**, once #19 lands:
+**save-relay wiring (#2, #16, #30)**:
 - `src/android/app/save-relay.properties` (the pin) and `docs/save-relay.md`. Fork-only files.
-- `src/android/app/src/main/jni/save_relay/CMakeLists.txt` (fork-only) and the `if (SAVE_RELAY_DIR) add_subdirectory(save_relay)` block at the end of `src/android/app/src/main/jni/CMakeLists.txt`.
-- `src/android/app/build.gradle.kts`: the save-relay block. That is the imports, the `saveRelay*` values at the top, the `-DSAVE_RELAY_*` CMake arguments, `testInstrumentationRunner` and `buildConfigField("String", "SAVE_RELAY_VERSION", ...)`, the save-relay `sourceSets` entries, the `dependencies` lines (the `.aar` and `androidTestImplementation`), and the download, verify and cargo tasks.
-- Licences: the `license_save_relay*` strings in `src/android/app/src/main/res/values/licenses.xml` and the save-relay `License(...)` entry in `src/android/app/src/main/java/org/citra/citra_emu/fragments/LicensesFragment.kt`. That file's header also changed: its GPLv2-or-later lines became upstream's GPLv3-or-later lines, because upstream's license-header job requires them on any file a PR changes (upstream does the same when it edits such a file). Expect a conflict there whenever upstream edits the file; keep upstream's body and our entry, and the GPLv3 header.
-- `src/android/app/proguard-rules.pro`: `-keep class org.saverelay.** { *; }`.
-- `src/android/app/src/androidTest/saveRelay/` (the smoke test). Fork-only.
+- `src/android/app/src/main/jni/save_sync.cpp` and `src/android/app/src/main/jni/save_relay/CMakeLists.txt` (fork-only), plus the `save_sync.cpp` entry and `if (SAVE_RELAY_DIR) add_subdirectory(save_relay)` block in `src/android/app/src/main/jni/CMakeLists.txt`.
+- `src/android/app/build.gradle.kts`: the save-relay block (imports, `saveRelay*` values, `-DSAVE_RELAY_*` CMake arguments, `testInstrumentationRunner`, `buildConfigField("String", "SAVE_RELAY_VERSION", ...)`, save-relay `sourceSets`, `dependencies` for `.aar`/OkHttp/JUnit/MockWebServer/`androidTestImplementation`, ktlint exclude for `org/saverelay`, and download/verify/cargo tasks).
+- `src/android/app/src/main/AndroidManifest.xml`: `POST_NOTIFICATIONS`, `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_DATA_SYNC`, `RUN_USER_INITIATED_JOBS`, `<queries>` for Custom Tabs and `https` browsers, `save_sync_data_extraction_rules` / `save_sync_backup_rules`, and `SignInReturnActivity`. Plus fork-only `src/android/app/src/main/res/xml/save_sync_*.xml` and debug-only `src/android/app/src/debug/AndroidManifest.xml` + `network_security_config.xml`.
+- Licences: the `license_save_relay*` strings in `src/android/app/src/main/res/values/licenses.xml` and the save-relay `License(...)` entry in `src/android/app/src/main/java/org/citra/citra_emu/fragments/LicensesFragment.kt` (with GPLv3-or-later header). Expect a conflict there whenever upstream edits the file; keep upstream's body and our entry, and the GPLv3 header.
+- `src/android/app/proguard-rules.pro`: keep rules for `org.saverelay.**`, `* implements org.saverelay.SaveRelayHost`, `SaveRelayLink`/`SaveRelayAccount`/`SaveRelayGameLibrary`, `ExheaderReader`, and `KeepAliveWorker`.
+- `src/android/app/src/saveRelay/java/` and `src/android/app/src/androidTest/saveRelay/`. Fork-only.
 
-**Save mapping (#3, #16)**: `AzaharLayout.kt`, its test and the junit line are on `master` since #14; `SaveSet.kt` and `DocumentsSaveFs.kt` come once #22 and #23 land:
+**Save mapping, sync engine, sign-in, mirror & Game Library (#3-#6, #12, #16, #17, #27-#36, #45, #732, #733)**:
 - `src/android/app/src/main/java/org/citra/citra_emu/saverelay/` (the whole package) and its tests in `src/android/app/src/test/java/org/citra/citra_emu/saverelay/`. Fork-only. If upstream renames the `org.citra.citra_emu` package, move these with it.
-- `src/android/app/build.gradle.kts`: `testImplementation("junit:junit:4.13.2")` and its comment, unless upstream adds the same dependency.
+- `src/android/app/src/main/res/values/save_relay_strings.xml` and `save_relay_library_strings.xml`. Fork-only.
 
-**Sync hooks (#4)**, once its PR lands: the launch and close hooks in `EmulationActivity.kt` and the start and stop path in `NativeLibrary.kt`. That PR adds its exact hunks to this list.
+**Upstream Kotlin/layout hook sites**:
+- `src/android/app/src/main/java/org/citra/citra_emu/activities/EmulationActivity.kt`: `SaveSync.attach`, `cancelCurrent`, `awaitQuit`, `foregrounded`, `checkpointCurrent`, `detach`.
+- `src/android/app/src/main/java/org/citra/citra_emu/fragments/EmulationFragment.kt`: `SaveSync.open`, `sync?.cancel()`, `sync?.beforeBoot()`, `sync?.gameEnded()`.
+- `src/android/app/src/main/java/org/citra/citra_emu/adapters/GameAdapter.kt` and `src/android/app/src/main/res/layout/dialog_about_game.xml`: `about_game_backups` (`BackupsMenu.show`) and `about_game_sync_switch` (`SaveSync.canSyncGame` / `isGameSyncEnabled` / `setGameSyncEnabled`).
+- `src/android/app/src/main/java/org/citra/citra_emu/utils/GameHelper.kt`: `addLocalGamesRecursive` scan of app-private `games/` (non-Google-Play builds).
+- `src/android/app/src/main/java/org/citra/citra_emu/features/settings/model/CitraSettings.kt`, `.../ui/SettingsActivity.kt`, and `.../ui/SettingsFragmentPresenter.kt`: `SECTION_SAVE_SYNC`, `ARG_MENU_TAG`, `SaveSyncScreen.setForeground`, `launchSaveSyncSignIn`, and Save sync / mirror / Game Library settings rows.
 
 **Fork docs**, on `master` since #1 and #13:
 - `README.md`: the fork notice at the top (the quoted block above the Azahar logo). The rest of the README is upstream's.
@@ -85,7 +91,7 @@ Keep this list current: a PR that adds a fork-owned hunk to an upstream file add
 
 ## Upstream's own workflows
 
-Upstream's workflows in `.github/workflows/` (`build.yml`, `format.yml`, `libretro.yml`, `license-header.yml`, `transifex.yml`, the `first_time_contributor_*` files, `stale.yml` and `ci-merge.js`) stay as upstream has them. Never edit or delete them to make the fork's CI pass; the only fork change to any of them is the `stale.yml` guard line above. The fork's checks live in `android-fork.yml`.
+Upstream's workflows in `.github/workflows/` (`build.yml`, `format.yml`, `libretro.yml`, `license-header.yml`, `transifex.yml`, the `first_time_contributor_*` files, `stale.yml` and `ci-merge.js`) stay as upstream has them. Never edit or delete them to make the fork's CI pass; the only fork change to any of them is the `stale.yml` guard line above and the `#48` macOS/iOS/tvOS `workflow_dispatch` guards. The fork's checks live in `android-fork.yml`.
 
 ## What to test in a sync PR
 
@@ -93,12 +99,12 @@ Run on the merge commit, before asking for review:
 
 1. **Android build and unit tests**, from `src/android`:
    ```sh
-   ./gradlew assembleVanillaDebug testVanillaDebugUnitTest
+   ./gradlew ktlintCheck assembleVanillaDebug testVanillaDebugUnitTest
    ```
-   This covers the save-map tests (`AzaharLayoutTest`, `SaveMapTest`, `ExtdataMapTest`) and the sync hooks' tests (#4) once they exist. The sync hooks' tests must run and pass in the sync PR. If upstream raised `compileSdk`, the NDK or the CMake version, install it with `sdkmanager` and say so in the PR body.
-2. **CI**: `android-fork.yml` (once #20 lands) must be green on the PR. Upstream's own workflows may run or skip; their result on the fork is not a gate.
-3. **save-relay**, once #19 lands: a build with `saveRelayDir` set, and the smoke test (`./gradlew connectedVanillaDebugAndroidTest`) on an arm64 device when upstream touched `build.gradle.kts`, the JNI CMake or `proguard-rules.pro`.
-4. **A device boot**, when upstream changed `EmulationActivity.kt`, `NativeLibrary.kt` or the emulation start and stop path, or whenever the hooks' hunks conflicted: install the APK and start and close a game. Launch must pull, close must push, and the open-elsewhere mark must be set and cleared. Use only the owner's own local dump for this and commit nothing from it (no game data, M14).
+   This covers all fork JVM test suites (`AzaharLayoutTest`, `SaveMapTest`, `ExtdataMapTest`, `SyncEngineTest`, `SyncCoordinatorTest`, `SaveSyncAccountTest`, `GameLibraryTest`, etc.). If upstream raised `compileSdk`, the NDK or the CMake version, install it with `sdkmanager` and say so in the PR body.
+2. **CI**: `android-fork.yml` must be green on the PR. Upstream's own workflows may run or skip; their result on the fork is not a gate.
+3. **save-relay**: a build with `saveRelayDir` set (or pinned `.aar` once published), and the smoke test (`./gradlew connectedVanillaDebugAndroidTest`) on an arm64 device when upstream touched `build.gradle.kts`, the JNI CMake or `proguard-rules.pro`.
+4. **A device boot**, when upstream changed `EmulationActivity.kt`, `EmulationFragment.kt`, `NativeLibrary.kt` or the emulation start and stop path, or whenever the hooks' hunks conflicted: install the APK and start and close a game. Launch must pull, close must push, and the open-elsewhere mark must be set and cleared. Use only the owner's own local dump for this and commit nothing from it (no game data, M14).
 5. **Identity**: the built APK's package is `io.github.iannitram.azahar_universal` and its label is "Azahar Universal" (`aapt2 dump badging`), so it still installs beside the official Azahar app.
 
 After the PR merges, `git rev-list --count origin/master..upstream/master` must be 0.

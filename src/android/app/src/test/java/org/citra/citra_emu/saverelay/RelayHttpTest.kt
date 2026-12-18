@@ -8,6 +8,7 @@
 package org.citra.citra_emu.saverelay
 
 import java.net.ServerSocket
+import java.util.Locale
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.SocketPolicy
@@ -258,5 +259,36 @@ class RelayHttpTest {
         assertEquals("busy", String(answer.body))
         assertTrue(answer.headers, answer.headers.contains("Retry-After: 0"))
         assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun lowercasePropfindUsesRootLocaleUnderTurkishDefaultLocale() {
+        server.enqueue(MockResponse().setResponseCode(207).setBody("ok"))
+        val previous = Locale.getDefault()
+        Locale.setDefault(Locale("tr", "TR"))
+        try {
+            val answer = http.send("propfind", url("/dav/a"), "Depth: 0", ByteArray(0), 0)
+            assertNotNull(answer)
+            assertEquals(207, answer!!.status)
+            assertEquals("PROPFIND", server.takeRequest().method)
+        } finally {
+            Locale.setDefault(previous)
+        }
+    }
+
+    @Test
+    fun a200ResponseCannotSpoofRetryAfterViaHiddenHeader() {
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setHeader("X-Relay-Hidden-Retry-After", "60")
+                .setBody("ok")
+        )
+
+        val answer = http.send("GET", url("/dav/a"), null, ByteArray(0), 0)
+
+        assertNotNull(answer)
+        assertEquals(200, answer!!.status)
+        assertFalse(answer.headers, answer.headers.contains("Retry-After:"))
     }
 }

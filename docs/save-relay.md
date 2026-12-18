@@ -5,12 +5,12 @@
 ## What is linked
 
 - **`libsave_relay.so`** (arm64-v8a only): save-relay's JNI glue (`save_relay_jni.c`) linked with its Rust core and C interface (built `--no-default-features --features ffi`). The x86_64 build of the app has no save-relay.
-- **The Kotlin wrapper** `org.saverelay` (`SaveRelay`, `SaveRelayHost`, `HttpUrlConnectionHost`, `FileCredentialStore`, `LoopbackSignIn`). Nothing of save-relay is copied into this repository.
+- **The Kotlin wrapper** `org.saverelay` (`SaveRelay`, `SaveRelayHost`, `HttpUrlConnectionHost`, `FileCredentialStore`, `LoopbackSignIn`, `GameFilesDownloadJob`). Nothing of save-relay is copied into this repository.
 - **The app's own host** (#30): `OkHttpRelayHost` on `RelayHttp` (OkHttp 4.12.0, Apache-2.0, the version Coil already brings in), not the wrapper's `HttpUrlConnectionHost`. Android's `HttpURLConnection` refuses WebDAV's PROPFIND, MKCOL, MOVE and COPY, which Nextcloud needs (save-relay's `docs/android.md`, "Methods").
 - **Its licence and NOTICE**: in the app's Licenses screen (`res/values/licenses.xml`, `license_save_relay_*`) and as `assets/licenses/save-relay/LICENSE` and `NOTICE` in the APK, copied at build time from the checkout or the `.aar` that was linked.
 - **`BuildConfig.SAVE_RELAY_VERSION`**: the linked version, empty when the build has none.
 
-The sync hooks (#4, `saverelay/SaveSync.kt`) call it through `SaveRelayLink`, a source set (`src/saveRelay/java`) compiled only when save-relay is linked; without it the hooks do nothing. R8 keeps `org.saverelay.**` because the JNI glue looks its methods up by name (`proguard-rules.pro`).
+The sync hooks (#4, `saverelay/SaveSync.kt`) and Game Library (`saverelay/GameLibraryDialog.kt`) call it through a linked-only source set (`src/saveRelay/java`: `SaveRelayLink`, `SaveRelayAccount`, `SaveRelayGameLibrary`, `OkHttpRelayHost`) compiled only when save-relay is linked; without it the hooks do nothing. R8 (`proguard-rules.pro`) keeps `org.saverelay.**`, `* implements org.saverelay.SaveRelayHost`, the reflection-loaded `SaveRelayLink`/`SaveRelayAccount`/`SaveRelayGameLibrary` constructors, `ExheaderReader` native methods, and `KeepAliveWorker`.
 
 Two allowances for save-relay's own code: ktlint skips `org/saverelay/` (its style is save-relay's), and in local mode `save_relay_jni.c` is compiled with `-Wno-error=incompatible-pointer-types`, because it passes `(void **)&env` to `AttachCurrentThread`, whose C prototype in the NDK takes `JNIEnv **` (harmless; to be fixed in save-relay).
 
@@ -35,7 +35,7 @@ echo "saveRelayDir=/absolute/path/to/save-relay" >> local.properties   # or pass
 ./gradlew assembleVanillaDebug
 ```
 
-A relative `saveRelayDir` is taken from `src/android`. Check out the save-relay tag you mean to link (`git -C ../save-relay checkout v1.0.0-rc.4`); the version Gradle reports is the one in its `Cargo.toml`. The fork's Kotlin needs rc.4 or newer: rc.3 lacks FileCredentialStore, HttpUrlConnectionHost and SaveRelay.checkpoint.
+A relative `saveRelayDir` is taken from `src/android`. Use `main` (or the post-`v1.0.0-rc.4` `SAVE_RELAY_REF` tracked in `.github/workflows/android-fork.yml` / issue `#72`): `v1.0.0-rc.4` predates the two-cloud mirror (`#732`) and 3DS Game Library (`#733`) bindings, so checking out `v1.0.0-rc.4` directly will fail to compile `SaveRelayAccount` and `SaveRelayGameLibrary`. The version Gradle reports comes from the checkout's `Cargo.toml`.
 
 The smoke test (`src/android/app/src/androidTest/saveRelay/`, compiled only when save-relay is linked, in either mode) loads the library on a connected arm64 device, initialises the wrapper with an offline host and checks its version and licence files:
 

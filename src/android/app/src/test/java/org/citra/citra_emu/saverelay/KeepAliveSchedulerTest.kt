@@ -53,4 +53,16 @@ class KeepAliveSchedulerTest {
         scheduler.afterCeiling(idle = false)
         assertEquals(0, enqueues.get())
     }
+
+    @Test
+    fun afterCeilingWhenIdleWhileBusyEnqueuesNothing() {
+        val enqueues = AtomicInteger(0)
+        val counter = KeepAliveCounter()
+        val scheduler = KeepAliveScheduler({ enqueues.incrementAndGet() }, counter)
+        scheduler.begin()
+        enqueues.set(0)
+        scheduler.afterCeiling(idle = true)
+        assertEquals(0, enqueues.get())
+        scheduler.end()
+    }
 }

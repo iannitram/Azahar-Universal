@@ -156,6 +156,12 @@ class SyncCoordinator(
         promptToCancel?.completeNone()
     }
 
+    /** True while any game sync session is still open or finishing its quit push (S2). */
+    fun hasActiveSession(): Boolean = synchronized(lock) {
+        pruneChainLocked()
+        sessionChain.isNotEmpty()
+    }
+
     private fun pruneChainLocked() {
         sessionChain.removeAll { it.isFinished() }
     }

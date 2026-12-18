@@ -381,7 +381,15 @@ class SyncEngine(
 
         var resolve: String? = null
         var firstSync = false
-        var lastNotice: String? = null
+        var appliedPull = false
+        var mirrorPendingNotified = false
+        val capturedNotices = mutableListOf<String>()
+        val recordingUi = object : SyncPrompter by ui {
+            override fun notice(text: String) {
+                capturedNotices += text
+                ui.notice(text)
+            }
+        }
         while (true) {
             ui.progress(Words.SYNCING)
             val answer = try {
@@ -408,26 +416,22 @@ class SyncEngine(
             }
             when (answer.action) {
                 "pulled" -> {
-                    val applied = apply(title, ui, firstSync, answer)
+                    val applied = apply(title, recordingUi, firstSync, answer)
                     if (!applied) {
                         return SyncNowResult(
                             ok = false,
                             outcome = "write_failed",
-                            notice = Words.notWritten(title.name)
+                            notice = capturedNotices.lastOrNull() ?: Words.notWritten(title.name)
                         )
                     }
-                    clearPushWaiting(title)
-                    if (firstSync) {
-                        lastNotice = Words.firstSync(title.name, answer.server?.device)
-                    }
+                    appliedPull = true
                     break
                 }
 
                 "noop", "adopted", "pushed" -> {
-                    clearPushWaiting(title)
                     if (answer.action == "pushed" && answer.mirrorPending) {
-                        lastNotice = Words.mirrorPending(title.name)
-                        ui.notice(lastNotice)
+                        mirrorPendingNotified = true
+                        recordingUi.notice(Words.mirrorPending(title.name))
                     }
                     break
                 }
@@ -457,8 +461,7 @@ class SyncEngine(
                     }
                     val choice = Conflict.resolve(answer.server, answer.local)
                     val tied = Conflict.isTieOrUnparseable(answer.server, answer.local)
-                    lastNotice = Words.conflictKept(title.name, choice == KEEP_LOCAL, tied)
-                    ui.notice(lastNotice)
+                    recordingUi.notice(Words.conflictKept(title.name, choice == KEEP_LOCAL, tied))
                     resolve = choice
                 }
 
@@ -474,13 +477,15 @@ class SyncEngine(
             }
         }
 
-        // Push with checkpoint = false so any local changes upload and the open-elsewhere mark
-        // written by pull is cleared immediately.
-        val pushed = push(title, checkpoint = false, ui = ui)
+        // Mark push-waiting before the follow-up push so a network drop after pull never leaves
+        // the open-elsewhere mark dangling without a queued push on the next launch.
+        markPushWaiting(title)
+        val pushUi = if (mirrorPendingNotified) null else recordingUi
+        val pushed = push(title, checkpoint = false, ui = pushUi)
         if (pushed.done) {
             checkpointFailedFile(title).delete()
-            val notice = pushed.notice ?: lastNotice ?: Words.syncedNow(title.name)
-            if (pushed.notice == null && lastNotice == null) ui.notice(notice)
+            val notice = capturedNotices.firstOrNull() ?: Words.syncedNow(title.name)
+            if (capturedNotices.isEmpty()) ui.notice(notice)
             return SyncNowResult(ok = true, outcome = pushed.outcome, notice = notice)
         }
         if (pushed.needsSignIn) {
@@ -493,10 +498,10 @@ class SyncEngine(
                 needsSignIn = true
             )
         }
-        val text = if (pushed.outcome == "deferred") {
-            Words.offlineManual(title.name)
-        } else {
-            Words.syncNowFailed(title.name, null)
+        val text = when {
+            pushed.outcome == "deferred" -> Words.offlineManual(title.name)
+            appliedPull -> Words.syncNowPartial(title.name)
+            else -> Words.syncNowFailed(title.name, null)
         }
         ui.notice(text)
         return SyncNowResult(ok = false, outcome = pushed.outcome, notice = text)
@@ -914,4 +919,8 @@ object Words {
         val detail = why?.takeIf { it.isNotBlank() }?.let { ": $it" } ?: "."
         return "Couldn't sync $game$detail The save on this device is unchanged."
     }
+
+    fun syncNowPartial(game: String) =
+        "Loaded $game's save, but couldn't finish updating the service. " +
+            "It will finish syncing next time."
 }

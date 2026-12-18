@@ -772,14 +772,20 @@ class GameAdapter(
         if (skippedReason != null) {
             syncSwitch.visibility = View.GONE
             syncSkipped.visibility = View.VISIBLE
-            syncSkipped.text = Words.skippedUnsafeTitle(game.title, skippedReason)
+            syncSkipped.text =
+                Words.skippedUnsafeTitle(game.title, skippedReason)
         } else if (SaveSync.canSyncGame(context, game)) {
             syncSkipped.visibility = View.GONE
             syncSwitch.visibility = View.VISIBLE
             syncSwitch.isChecked = SaveSync.isGameSyncEnabled(context, game)
-            syncSwitch.setOnCheckedChangeListener { _, isChecked ->
+            syncSwitch.setOnCheckedChangeListener { buttonView, isChecked ->
                 SaveSync.setGameSyncEnabled(context, game, isChecked)
                 syncNowButton.visibility = if (isChecked) View.VISIBLE else View.GONE
+                if (isChecked) {
+                    buttonView.announceForAccessibility(
+                        context.getString(R.string.save_sync_now_available)
+                    )
+                }
             }
         } else {
             syncSwitch.visibility = View.GONE

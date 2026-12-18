@@ -88,7 +88,8 @@ object SaveSync {
         onSignInNeeded = { needsSignInStore(CitraApplication.appContext).setNeeded(true) },
         onSyncSucceeded = { needsSignInStore(CitraApplication.appContext).setNeeded(false) },
         isTitleEnabled = { titleId ->
-            titlePrefs(CitraApplication.appContext).isSyncEnabled(titleId)
+            !UnsafeTitles.isSkipped(titleId) &&
+                titlePrefs(CitraApplication.appContext).isSyncEnabled(titleId)
         }
     )
 
@@ -264,7 +265,7 @@ object SaveSync {
 
     /** Turns save sync off or back on for [game] (#17). */
     fun setGameSyncEnabled(context: Context, game: Game, enabled: Boolean) {
-        if (hasTitleId(game)) {
+        if (hasTitleId(game) && skipReason(game) == null) {
             titlePrefs(context).setSyncEnabled(game.titleId, enabled)
         }
     }
@@ -286,6 +287,11 @@ object SaveSync {
     /** Restores one of the game's backups (#6); the menu's notices show as toasts. */
     fun restoreBackup(game: Game, entry: String) {
         val context = CitraApplication.appContext
+        val skipped = skipReason(game)
+        if (skipped != null) {
+            toast(Words.skippedUnsafeTitle(game.title, skipped))
+            return
+        }
         worker.execute {
             try {
                 val ui = BackupPrompter { text ->
@@ -311,13 +317,20 @@ object SaveSync {
                 when {
                     !isSignedIn(context) -> SyncNowResult(ok = false, outcome = "not_set_up")
 
+                    !hasTitleId(game) -> SyncNowResult(ok = false, outcome = "not_applicable")
+
                     skipped != null -> SyncNowResult(
                         ok = false,
                         outcome = "skipped_unsafe",
                         notice = Words.skippedUnsafeTitle(game.title, skipped)
                     )
 
-                    coordinator.current != null -> SyncNowResult(
+                    !isGameSyncEnabled(context, game) -> SyncNowResult(
+                        ok = false,
+                        outcome = "disabled"
+                    )
+
+                    coordinator.hasActiveSession() -> SyncNowResult(
                         ok = false,
                         outcome = "busy",
                         notice = Words.syncNowBusy(game.title)

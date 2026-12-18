@@ -16,13 +16,13 @@ Hardware verification checklist for Azahar-Universal 1.0 on the owner's **New 3D
 ## 1. Sign-in & Providers (M1, #5, #27, #28, #29, #36, #45)
 
 - [ ] **Firefox-default Custom Tab (#45):** Set Firefox as the tablet's default browser. Open **Settings -> Save sync -> Dropbox**; confirm sign-in opens in Chrome Custom Tab, completes, and returns cleanly to Save sync without leaving a stale browser tab on Back.
-- [ ] **Dropbox sign-in / sign-out (#27):** Confirm service name and account appear after sign-in (verify owner ruling on email vs. display name); tap Sign out and confirm screen returns to "not signed in"; check `logcat` for zero tokens or credentials.
+- [ ] **Dropbox sign-in / sign-out (#27):** Confirm service name and default `save-relay` account label appear after sign-in (accepted per owner ruling 2026-12-18); tap Sign out and confirm screen returns to "not signed in"; check `logcat` for zero tokens or credentials.
 - [ ] **Google Drive sign-in / sign-out (#28):** Sign in, verify account display, sign out.
 - [ ] **Nextcloud sign-in / sign-out (#29):** Complete pre-gate live Nextcloud container check; on device, verify invalid inputs (non-localhost `http://`, embedded `user:pass@`, query/fragment, colon `:` in username, multiline user/password) are rejected with plain notices before any network call, wrong app password preserves prior signed-in state without echoing the password, and valid WebDAV (`PROPFIND`/`MKCOL`/`MOVE`/`COPY`) signs in and out cleanly.
-- [ ] **Sign in again re-auth (#36):** Revoke/expire token on provider; verify auth-expiry during game launch, quit push, background checkpoint, and backup restore sets `needsSignIn` and prompts **"Sign in again"** to open Save sync and re-authenticate; confirm tapping the provider row directly re-authenticates without signing out first.
+- [ ] **Sign in again re-auth (#36):** Revoke/expire token on provider; verify auth-expiry during game launch, quit push, background checkpoint, manual Sync now, and backup restore sets `needsSignIn` and prompts **"Sign in again"** to open Save sync and re-authenticate; confirm tapping the provider row directly re-authenticates without signing out first.
 - [ ] **Activity recreation & URL safety (#27, #45):** With "Don't keep activities" enabled, complete a browser sign-in and confirm `SignInReturnActivity` returns to the Save sync submenu via `SettingsActivity.ARG_MENU_TAG`; confirm blocked/unavailable browsers fail with a plain notice rather than crashing.
 
-## 2. Save Sync Lifecycle & Console Round Trip (M2, M3, M4, M6, M7, M10, M13, #4, #12, #17, #32, #38, #55, #61)
+## 2. Save Sync Lifecycle & Console Round Trip (M2, M3, M4, M6, M7, M10, M13, S1, S2, #4, #12, #17, #32, #38, #55, #61)
 
 - [ ] **Console -> Tablet (M2, M7):** Save a 3DS title on the New 3DS XL and push via the console Wi-Fi app (`save-relay#341`). Start the same title in Azahar-Universal on the Galaxy Tab S12+ and confirm it loads the exact console save.
 - [ ] **Open-elsewhere mark (M4):** While the title is open on the tablet, check from the console/second device that the title reports open on the tablet.
@@ -33,6 +33,8 @@ Hardware verification checklist for Azahar-Universal 1.0 on the owner's **New 3D
 - [ ] **Extdata parity & pending-extdata preservation (M13, #16, #61):** Repeat round trip with a title that stores progress in extdata; confirm both save and extdata move together, no shared extdata is touched, and pulling extdata before the game has created its local extdata folder preserves pending extdata until the folder exists and then applies it cleanly.
 - [ ] **Offline start (M6):** Turn on Airplane mode, launch a synced game, confirm plain-word offline notice appears and the game boots on the local save untouched.
 - [ ] **Per-game switch (M10, #17):** Long-press a game -> toggle **"Sync this game"** OFF, launch and quit, confirm zero pull/push/mark; restart app and confirm switch stays OFF; toggle back ON and confirm next launch syncs.
+- [ ] **Unsafe-title skip list (S1):** Verify any listed unsafe title shows a plain-word skip reason in its game menu and on launch, without pulling, pushing, or setting an open-elsewhere mark.
+- [ ] **Per-game "Sync now" (S2):** Long-press a synced game -> tap **"Sync now"**; confirm it pulls/pushes cleanly without launching the game, clears the open-elsewhere mark, and shows a plain-word completion notice.
 
 ## 3. Conflicts & Backups (M5, M12, #6)
 
@@ -40,7 +42,7 @@ Hardware verification checklist for Azahar-Universal 1.0 on the owner's **New 3D
 - [ ] **Tie case wording (#6):** On identical timestamps, confirm the service copy is kept and the notice omits `"is newer"` (`"Both changed: <game>'s save from the service is kept. The save from this device is kept as a backup."`).
 - [ ] **Backup labels (#6):** In **Game menu -> Save backups**, confirm timestamps render as `<device>, YYYY-MM-DD HH:mm:ss UTC` (never raw `T...Z` or offset strings).
 - [ ] **Restore (#6):** Restore the older backup from **Save backups**; confirm the game loads the restored save and the replaced copy is kept as a backup.
-- [ ] **10-backup cap (M12, #6):** Confirm **Save backups** never displays more than 10 entries (`BackupList.parse` client cap); record status of the open owner ruling / `save-relay` server-side `retain_entries` follow-up for conflict-loser backups.
+- [ ] **10-backup cap (M12, #6):** Confirm **Save backups** never displays more than 10 entries (`BackupList.parse` client cap; per owner ruling 2026-12-18, server-side `save-relay` conflict-loser pruning is deferred to after 1.0).
 
 ## 4. Mirrored Clouds & 3DS Game Library (X24 / save-relay#732, X25 / save-relay#733, X27 / save-relay#735)
 

@@ -4,4 +4,6 @@
     <string name="save_backups_loading">Checking save backups…</string>
     <string name="save_backups_restoring">Restoring backup…</string>
     <string name="save_sync_unavailable">Save sync is not available on this device.</string>
+    <string name="save_sync_now">Sync now</string>
+    <string name="save_sync_syncing_now">Syncing save…</string>
 </resources>

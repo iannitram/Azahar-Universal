@@ -110,12 +110,10 @@ class FileSyncPreferenceStore(private val file: File) : SyncPreferenceStore {
  */
 class TitleSyncPrefs(private val store: SyncPreferenceStore) {
     /** True when [titleId] should sync (default: true). */
-    fun isSyncEnabled(titleId: String): Boolean =
-        store.getBoolean(keyFor(titleId), true)
+    fun isSyncEnabled(titleId: String): Boolean = store.getBoolean(keyFor(titleId), true)
 
     /** True when the 3DS title with [titleId] should sync (default: true). */
-    fun isSyncEnabled(titleId: Long): Boolean =
-        isSyncEnabled(AzaharLayout.titleId(titleId))
+    fun isSyncEnabled(titleId: Long): Boolean = isSyncEnabled(AzaharLayout.titleId(titleId))
 
     /** Turns sync off (`false`) or back on (`true`) for [titleId]. */
     fun setSyncEnabled(titleId: String, enabled: Boolean) {

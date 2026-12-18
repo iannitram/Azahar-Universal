@@ -326,11 +326,8 @@ class SyncEngineTest {
             override fun askHeld(gameName: String, device: String, since: String) =
                 HeldChoice.CANCEL
 
-            override fun askConflict(
-                gameName: String,
-                server: RelaySide?,
-                local: RelaySide?
-            ) = ConflictChoice.CANCEL
+            override fun askConflict(gameName: String, server: RelaySide?, local: RelaySide?) =
+                ConflictChoice.CANCEL
         }
         val thrown = try {
             engine.launch(title, throwingUi)
@@ -1405,9 +1402,8 @@ class SyncEngineTest {
                 manifestJson: String,
                 savesDir: String,
                 resolve: String?
-            ): String =
-                """{"ok":true,"command":"checkpoint","data":{"action":"pushed",""" +
-                    """"mirror":{"served_by":"primary","verdict":"fast_forward","pending":true}}}"""
+            ): String = """{"ok":true,"command":"checkpoint","data":{"action":"pushed",""" +
+                """"mirror":{"served_by":"primary","verdict":"fast_forward","pending":true}}}"""
         }
         val mirrorEngine = SyncEngine(mirrorPendingRelay, fs, work)
 

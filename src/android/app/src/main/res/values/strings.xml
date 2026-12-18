@@ -53,7 +53,7 @@
     <string name="save_sync_waiting">Waiting for the sign-in in your browser. Come back here when it is done.</string>
     <string name="save_sync_cancel_sign_in">Cancel sign-in</string>
     <string name="save_sync_sign_out">Sign out</string>
-    <string name="save_sync_sign_out_description">Your saves on this tablet stay as they are.</string>
+    <string name="save_sync_sign_out_description">Your saves on this device stay as they are.</string>
     <string name="save_sync_last_step">Last step</string>
     <string name="save_sync_signing_in">Signing in…</string>
     <string name="save_sync_sign_in">Sign in</string>

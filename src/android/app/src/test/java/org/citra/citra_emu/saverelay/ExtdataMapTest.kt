@@ -339,4 +339,57 @@ class ExtdataMapTest {
         assertEquals(listOf("a.dat"), file("$ext/user").list()!!.toList())
         assertEquals(listOf("boss", "icon", "metadata", "user"), file(ext).list()!!.sorted())
     }
+
+    @Test
+    fun partialRollbackDeletesNewlyCreatedPendingExtdata() {
+        put("$data/${AzaharLayout.METADATA_FILE}", metadata)
+        put("$save/main", "local".toByteArray())
+        var failOnce = true
+        val failingFs = object : SaveFs by fs {
+            override fun deleteTree(path: String) {
+                if (failOnce && path == "$data/${SaveMap.COMMIT_NAME}") {
+                    failOnce = false
+                    throw IllegalStateException("cut short after swap")
+                }
+                fs.deleteTree(path)
+            }
+        }
+        assertThrows(IllegalStateException::class.java) {
+            SaveMap.writeSave(failingFs, id, pulled)
+        }
+        assertArrayEquals("local".toByteArray(), file("$save/main").readBytes())
+        assertFalse(file("$data/${SaveMap.PENDING_NAME}").exists())
+        assertTrue(SaveMap.pendingIds(fs, id).isEmpty())
+        assertEquals(listOf("00000001", "00000001.metadata"), file(data).list()!!.sorted())
+    }
+
+    @Test
+    fun partialRollbackPreservesPreExistingPendingExtdata() {
+        put("$data/${AzaharLayout.METADATA_FILE}", metadata)
+        put("$save/main", "local".toByteArray())
+        val previousPending = "previous pending extdata".toByteArray()
+        put("$data/${SaveMap.PENDING_NAME}/0000f0e1/a.dat", previousPending)
+        var failOnce = true
+        val failingFs = object : SaveFs by fs {
+            override fun deleteTree(path: String) {
+                if (failOnce && path == "$data/${SaveMap.COMMIT_NAME}") {
+                    failOnce = false
+                    throw IllegalStateException("cut short after swap")
+                }
+                fs.deleteTree(path)
+            }
+        }
+        assertThrows(IllegalStateException::class.java) {
+            SaveMap.writeSave(failingFs, id, pulled)
+        }
+        assertArrayEquals("local".toByteArray(), file("$save/main").readBytes())
+        assertArrayEquals(
+            previousPending,
+            file("$data/${SaveMap.PENDING_NAME}/0000f0e1/a.dat").readBytes()
+        )
+        assertEquals(
+            listOf("00000001", "00000001.metadata", SaveMap.PENDING_NAME),
+            file(data).list()!!.sorted()
+        )
+    }
 }

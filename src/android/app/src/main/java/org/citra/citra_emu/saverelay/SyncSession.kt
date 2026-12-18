@@ -520,15 +520,17 @@ class SyncCoordinator(
                             outcome = "disabled"
                         )
                     }
-                    if (cancelled || current !== this || ended.get()) {
-                        return@submit LaunchResult(
-                            boot = false,
-                            pushAtQuit = false,
-                            outcome = "cancelled_before_pull"
-                        )
+                    synchronized(stateLock) {
+                        if (cancelled || current !== this || ended.get()) {
+                            return@submit LaunchResult(
+                                boot = false,
+                                pushAtQuit = false,
+                                outcome = "cancelled_before_pull"
+                            )
+                        }
+                        title = setup.title
+                        engine = setup.engine
                     }
-                    title = setup.title
-                    engine = setup.engine
                     val launchResult = setup.engine.launch(setup.title, prompter)
                     if (launchResult.outcome in SYNCED_OUTCOMES) {
                         onSyncSucceeded()
@@ -539,10 +541,11 @@ class SyncCoordinator(
                 future.get()
             } catch (e: InterruptedException) {
                 Thread.currentThread().interrupt()
-                cancelled = true
+                cancel()
+                val hasTitle = synchronized(stateLock) { title != null }
                 pendingLaunch?.cancel(false)
                 log("launch sync interrupted")
-                LaunchResult(boot = false, pushAtQuit = title != null, outcome = "interrupted")
+                LaunchResult(boot = false, pushAtQuit = hasTitle, outcome = "interrupted")
             } catch (e: Exception) {
                 log("launch sync failed: ${e.javaClass.simpleName}")
                 LaunchResult(boot = true, pushAtQuit = title != null, outcome = "crash")

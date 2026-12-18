@@ -24,7 +24,7 @@ import org.citra.citra_emu.model.CheapDocument
  * build, and it caches folder listings that the running game's own writes leave stale. Names
  * match without regard to case, as `DocumentsTree` matches them.
  */
-class DocumentsSaveFs(private val resolver: ContentResolver, treeUri: Uri) : SaveFs {
+class DocumentsSaveFs(private val resolver: ContentResolver, private val treeUri: Uri) : SaveFs {
     private val root: Uri = DocumentsContract.buildDocumentUriUsingTree(
         treeUri,
         DocumentsContract.getTreeDocumentId(treeUri)
@@ -48,18 +48,22 @@ class DocumentsSaveFs(private val resolver: ContentResolver, treeUri: Uri) : Sav
             DocumentsContract.Document.COLUMN_MIME_TYPE
         )
         val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(
-            parent,
+            treeUri,
             DocumentsContract.getDocumentId(parent)
         )
         val cursor = resolver.query(childrenUri, columns, null, null, null)
             ?: throw IOException("documents provider returned null cursor")
         val results = ArrayList<CheapDocument>()
         cursor.use { c ->
+            val idIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+            val nameIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+            val mimeIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+            if (idIdx < 0 || nameIdx < 0) return results
             while (c.moveToNext()) {
-                val docId = c.getString(0) ?: continue
-                val name = c.getString(1) ?: continue
-                val mime = c.getString(2) ?: ""
-                val docUri = DocumentsContract.buildDocumentUriUsingTree(parent, docId)
+                val docId = c.getString(idIdx) ?: continue
+                val name = c.getString(nameIdx) ?: continue
+                val mime = if (mimeIdx >= 0) c.getString(mimeIdx) ?: "" else ""
+                val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
                 results += CheapDocument(name, mime, docUri)
             }
         }

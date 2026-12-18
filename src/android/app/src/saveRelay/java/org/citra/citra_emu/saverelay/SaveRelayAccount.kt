@@ -300,7 +300,7 @@ private class MirrorLoopbackSignIn(
         var error: String? = try {
             serve(server, state, gen)
         } catch (e: Exception) {
-            if (server.isClosed) {
+            if (synchronized(lock) { cancelled } || (e is SocketException && server.isClosed)) {
                 "cancelled"
             } else {
                 "the sign-in stopped (${e.javaClass.simpleName})"

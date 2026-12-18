@@ -83,6 +83,9 @@ class SyncCoordinatorTest {
         @Volatile
         var closed = false
 
+        @Volatile
+        var returnNullPrompt = false
+
         val shownPrompts = CopyOnWriteArrayList<String>()
         val progressMessages = CopyOnWriteArrayList<String>()
         val notices = CopyOnWriteArrayList<String>()
@@ -114,8 +117,12 @@ class SyncCoordinatorTest {
             options: List<String>,
             onSelect: (Int) -> Unit,
             onDismiss: () -> Unit
-        ): PromptDialogHandle {
+        ): PromptDialogHandle? {
             shownPrompts += message
+            if (returnNullPrompt) {
+                promptShownLatch.get().countDown()
+                return null
+            }
             activeSelect = onSelect
             activeDismiss = onDismiss
             promptShownLatch.get().countDown()
@@ -1021,7 +1028,7 @@ class SyncCoordinatorTest {
         coordinator.foregrounded()
         assertEquals(0L, coordinator.resumeStamp)
 
-        // The engine reads the coordinator's stamp; a resume lands on the read that starts the copy.
+        // The engine reads the coordinator's stamp; a resume lands on the copy's first read.
         val armed = AtomicBoolean(false)
         var fired = false
         var calls = 0
@@ -1216,5 +1223,116 @@ class SyncCoordinatorTest {
         assertArrayEquals("played".toByteArray(), service.current!!.files["savedata/main"])
         session.gameEnded()
         assertTrue(session.done.await(3, TimeUnit.SECONDS))
+    }
+
+    @Test
+    fun nullPromptHandleCancelsPromptWithoutDeadlock() {
+        val service = FakeService().apply {
+            pushFrom("console", mapOf("savedata/main" to "server".toByteArray()))
+            mark = "console"
+        }
+        val relay = FakeRelay(service)
+        prepareLocal(idA, "local".toByteArray())
+
+        val coordinator = SyncCoordinator(worker, quitWaitMs = 500, recreateWaitMs = 500)
+        val host = FakeHost().apply { returnNullPrompt = true }
+        coordinator.attach(host)
+
+        val session = coordinator.open { SessionSetup(titleA, SyncEngine(relay, fs, work)) }
+        val bootResult = AtomicReference<Boolean>()
+        val emuDone = CountDownLatch(1)
+        Thread {
+            bootResult.set(session.beforeBoot())
+            session.gameEnded()
+            emuDone.countDown()
+        }.start()
+
+        assertTrue(emuDone.await(3, TimeUnit.SECONDS))
+        assertFalse(bootResult.get())
+        assertTrue(host.closed)
+        assertEquals("console", service.mark)
+    }
+
+    @Test
+    fun cancelDuringPrepareSkipsPullWithoutLeakingMark() {
+        val service = FakeService().apply {
+            pushFrom("console", mapOf("savedata/main" to "server".toByteArray()))
+        }
+        val relay = FakeRelay(service)
+        prepareLocal(idA, "local".toByteArray())
+
+        val prepareStarted = CountDownLatch(1)
+        val releasePrepare = CountDownLatch(1)
+        val coordinator = SyncCoordinator(worker, quitWaitMs = 500, recreateWaitMs = 500)
+        coordinator.attach(FakeHost())
+
+        val session = coordinator.open {
+            prepareStarted.countDown()
+            releasePrepare.await(5, TimeUnit.SECONDS)
+            SessionSetup(titleA, SyncEngine(relay, fs, work))
+        }
+        val bootResult = AtomicReference<Boolean>()
+        val emuDone = CountDownLatch(1)
+        Thread {
+            bootResult.set(session.beforeBoot())
+            session.gameEnded()
+            emuDone.countDown()
+        }.start()
+
+        assertTrue(prepareStarted.await(3, TimeUnit.SECONDS))
+        session.cancel()
+        releasePrepare.countDown()
+
+        assertTrue(emuDone.await(3, TimeUnit.SECONDS))
+        assertTrue(session.done.await(3, TimeUnit.SECONDS))
+        assertFalse(bootResult.get())
+        assertTrue(relay.calls.isEmpty())
+        assertEquals(null, service.mark)
+    }
+
+    @Test
+    fun interruptDuringBeforeBootReturnsFalseWithoutDeadlockOrLeakedMark() {
+        val service = FakeService().apply {
+            pushFrom("console", mapOf("savedata/main" to "server".toByteArray()))
+        }
+        val pullStarted = CountDownLatch(1)
+        val releasePull = CountDownLatch(1)
+        val innerRelay = FakeRelay(service)
+        val slowRelay = object : RelayClient by innerRelay {
+            override fun pull(manifestJson: String, savesDir: String, resolve: String?): String {
+                if (resolve == null) {
+                    pullStarted.countDown()
+                    releasePull.await(5, TimeUnit.SECONDS)
+                }
+                return innerRelay.pull(manifestJson, savesDir, resolve)
+            }
+        }
+        prepareLocal(idA, "local".toByteArray())
+
+        val coordinator = SyncCoordinator(worker, quitWaitMs = 500, recreateWaitMs = 500)
+        coordinator.attach(FakeHost())
+        val session = coordinator.open { SessionSetup(titleA, SyncEngine(slowRelay, fs, work)) }
+
+        val bootResult = AtomicReference<Boolean>()
+        val flagAfterBoot = AtomicBoolean(false)
+        val emuDone = CountDownLatch(1)
+        val emuThread = Thread {
+            bootResult.set(session.beforeBoot())
+            flagAfterBoot.set(Thread.currentThread().isInterrupted)
+            session.gameEnded()
+            emuDone.countDown()
+        }
+        emuThread.start()
+
+        assertTrue(pullStarted.await(3, TimeUnit.SECONDS))
+        emuThread.interrupt()
+        releasePull.countDown()
+
+        assertTrue(emuDone.await(3, TimeUnit.SECONDS))
+        assertTrue(session.done.await(3, TimeUnit.SECONDS))
+        assertFalse(bootResult.get())
+        assertTrue(flagAfterBoot.get())
+        assertTrue(session.cancelled)
+        assertEquals(null, service.mark)
     }
 }

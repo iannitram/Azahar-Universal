@@ -367,6 +367,7 @@ object SaveSync {
             if (a.isFinishing || a.isDestroyed) return
             val dialog = try {
                 MaterialAlertDialogBuilder(a)
+                    .setTitle(R.string.save_sync)
                     .setMessage(text)
                     .setPositiveButton(android.R.string.ok, null)
                     .show()
@@ -382,6 +383,7 @@ object SaveSync {
             if (a.isFinishing || a.isDestroyed) return
             val dialog = try {
                 MaterialAlertDialogBuilder(a)
+                    .setTitle(R.string.save_sync)
                     .setMessage(text)
                     .setPositiveButton(R.string.save_sync_sign_in_again) { _, _ ->
                         SaveSyncScreen.startSignInAgain(a)
@@ -416,6 +418,7 @@ object SaveSync {
             val a = ref.get() ?: return null
             if (a.isFinishing || a.isDestroyed || a.isChangingConfigurations) return null
             val builder = MaterialAlertDialogBuilder(a)
+                .setTitle(R.string.save_sync)
                 .setMessage(message)
                 .setCancelable(false)
                 .setOnDismissListener { onDismiss() }
@@ -438,6 +441,7 @@ object SaveSync {
                     a.runOnUiThread {
                         if (!a.isDestroyed && dialog.isShowing) {
                             try {
+                                dialog.setOnDismissListener(null)
                                 dialog.dismiss()
                             } catch (_: Exception) {
                             }

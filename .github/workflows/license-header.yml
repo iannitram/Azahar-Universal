@@ -8,6 +8,10 @@ concurrency:
   group: ${{ github.workflow }}-${{ (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/master')) && github.ref || github.run_id }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+  pull-requests: write
+
 jobs:
   license-header:
     runs-on: ubuntu-latest
@@ -21,4 +25,9 @@ jobs:
       - name: Fetch master branch
         run: git fetch origin master:master
       - name: Check license headers
-        run: ./.ci/license-header.rb
+        run: bash .github/scripts/run-logged.sh "./.ci/license-header.rb" ./.ci/license-header.rb
+      - name: Post CI failure summary comment
+        if: failure() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        uses: ./.github/actions/ci-failure-comment
+        with:
+          job-label: license-header

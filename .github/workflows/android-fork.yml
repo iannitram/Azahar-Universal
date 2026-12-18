@@ -14,6 +14,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
+  pull-requests: write
   contents: read
 
 jobs:
@@ -63,7 +64,7 @@ jobs:
           export JAVA_HOME="${JAVA_HOME_17_X64}"
           NDK_CCACHE="$(which ccache)"
           export NDK_CCACHE
-          ./gradlew --console=plain assembleVanillaDebug testVanillaDebugUnitTest
+          bash "$GITHUB_WORKSPACE/.github/scripts/run-logged.sh" "./gradlew --console=plain assembleVanillaDebug testVanillaDebugUnitTest" ./gradlew --console=plain assembleVanillaDebug testVanillaDebugUnitTest
           ccache -s
           df -h /
       # save-relay hook: with the pin in src/android/app/save-relay.properties empty (the default),
@@ -99,6 +100,11 @@ jobs:
           path: src/android/app/build/reports/tests/
           if-no-files-found: ignore
           retention-days: 3
+      - name: Post CI failure summary comment
+        if: failure() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        uses: ./.github/actions/ci-failure-comment
+        with:
+          job-label: android
 
   # Second build with save-relay linked from a pinned checkout. The linked source set, ktlintCheck
   # and the save-relay unit tests are only compiled when save-relay is linked, which the first job
@@ -165,7 +171,7 @@ jobs:
           export JAVA_HOME="${JAVA_HOME_17_X64}"
           NDK_CCACHE="$(which ccache)"
           export NDK_CCACHE
-          ./gradlew --console=plain -PsaveRelayDir="${GITHUB_WORKSPACE}/save-relay" ktlintCheck assembleVanillaDebug assembleVanillaRelWithDebInfo testVanillaDebugUnitTest 2>&1 | tee "${GITHUB_WORKSPACE}/gradle-linked.log"
+          bash "$GITHUB_WORKSPACE/.github/scripts/run-logged.sh" "./gradlew --console=plain -PsaveRelayDir=${GITHUB_WORKSPACE}/save-relay ktlintCheck assembleVanillaDebug assembleVanillaRelWithDebInfo testVanillaDebugUnitTest" ./gradlew --console=plain -PsaveRelayDir="${GITHUB_WORKSPACE}/save-relay" ktlintCheck assembleVanillaDebug assembleVanillaRelWithDebInfo testVanillaDebugUnitTest 2>&1 | tee "${GITHUB_WORKSPACE}/gradle-linked.log"
           grep -F "(local)" "${GITHUB_WORKSPACE}/gradle-linked.log"
       - name: Verify M8 APK packaging (libsave_relay.so, LICENSE, NOTICE)
         run: |
@@ -189,3 +195,8 @@ jobs:
             src/android/app/build/reports/ktlint/
           if-no-files-found: ignore
           retention-days: 3
+      - name: Post CI failure summary comment
+        if: failure() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        uses: ./.github/actions/ci-failure-comment
+        with:
+          job-label: android-linked

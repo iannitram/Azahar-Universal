@@ -23,10 +23,10 @@ import org.citra.citra_emu.R
 import org.citra.citra_emu.features.settings.ui.SettingsActivity
 
 /**
- * The Android side of the Save sync screen (#27, #28, #29): runs [SaveSyncAccount]'s steps off the
- * main thread, opens the browser sign-in page in a Custom Tab, and presents the Nextcloud
- * app-password form. The settings screen calls these; without save-relay in the build [account] is
- * null and the screen has no Save sync entry.
+ * The Android side of the Save sync screen (#27, #28, #29, save-relay#732): runs
+ * [SaveSyncAccount]'s steps off the main thread, opens the browser sign-in page in a Custom Tab,
+ * and presents the Nextcloud app-password form. The settings screen calls these; without
+ * save-relay in the build [account] is null and the screen has no Save sync entry.
  */
 object SaveSyncScreen {
     /** The account steps, or null when this build has no save-relay. */
@@ -47,14 +47,18 @@ object SaveSyncScreen {
     fun setForeground(active: Boolean) = SaveSync.accountForeground(active)
 
     /**
-     * Runs [step] on a thread of its own and hands its answer to [done] on the activity's thread.
-     * The steps block while the browser is open or the server answers, so they never run on the
-     * main thread.
+     * Runs [step] on a thread of its own and hands its answer to [done] on the activity's thread
+     * if the activity is still alive. The steps block while the browser is open or the server
+     * answers, so they never run on the main thread.
      */
     fun <T> run(activity: Activity, step: () -> T, done: (T) -> Unit) {
         Thread({
             val result = step()
-            activity.runOnUiThread { done(result) }
+            activity.runOnUiThread {
+                if (!activity.isFinishing && !activity.isDestroyed) {
+                    done(result)
+                }
+            }
         }, "save-relay sign-in screen").start()
     }
 
@@ -64,6 +68,7 @@ object SaveSyncScreen {
      * provider fits [TabProvider.choose].
      */
     fun openPage(activity: Activity, url: String) {
+        if (activity.isFinishing || activity.isDestroyed) return
         val uri = Uri.parse(url)
         val installed = activity.packageManager
             .queryIntentServices(Intent("android.support.customtabs.action.CustomTabsService"), 0)

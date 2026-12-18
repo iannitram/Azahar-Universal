@@ -59,6 +59,7 @@ data class RelayAnswer(
     val backup: String? = null,
     val heldDevice: String? = null,
     val heldSince: String? = null,
+    val mirrorPending: Boolean = false,
     val errorCode: String? = null,
     val errorClass: String? = null,
     val errorMessage: String? = null
@@ -95,6 +96,7 @@ data class RelayAnswer(
             }
             val data = root["data"] as? JsonObject ?: JsonObject(emptyMap())
             val held = data["held"] as? JsonObject
+            val mirror = data["mirror"] as? JsonObject
             return RelayAnswer(
                 ok = true,
                 action = data.text("action"),
@@ -103,7 +105,8 @@ data class RelayAnswer(
                 local = side(data["local"]),
                 backup = data.text("backup"),
                 heldDevice = held?.text("device"),
-                heldSince = held?.text("since")
+                heldSince = held?.text("since"),
+                mirrorPending = mirror?.bool("pending") == true
             )
         }
 

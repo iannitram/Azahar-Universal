@@ -194,6 +194,12 @@ object SaveSync {
             coordinator.openNone()
             return null
         }
+        val skipped = skipReason(game)
+        if (skipped != null) {
+            coordinator.openNone()
+            toast(Words.skippedUnsafeTitle(game.title, skipped))
+            return null
+        }
         if (!isGameSyncEnabled(context, game)) {
             coordinator.openNone()
             return null
@@ -235,17 +241,26 @@ object SaveSync {
         return t to e
     }
 
-    /** True when the game's menu should offer its save backups: signed in and a 3DS title. */
+    /** Plain-word reason if [game] is on the unsafe-title skip list (S1), or null when safe. */
+    fun skipReason(game: Game): String? =
+        if (hasTitleId(game)) UnsafeTitles.reasonFor(game.titleId) else null
+
+    /** True when the game's menu should offer its save backups: signed in and a safe 3DS title. */
     fun canShowBackups(context: Context, game: Game): Boolean =
-        isSignedIn(context) && hasTitleId(game)
+        isSignedIn(context) && hasTitleId(game) && skipReason(game) == null
 
     /** True when the game's menu should show the per-game "Sync this game" switch (#17). */
     fun canSyncGame(context: Context, game: Game): Boolean =
-        isSignedIn(context) && hasTitleId(game)
+        isSignedIn(context) && hasTitleId(game) && skipReason(game) == null
 
-    /** True when save sync is enabled for [game] (default: true for every 3DS title, #17). */
+    /** True when the game's menu should show the per-game "Sync now" button (S2). */
+    fun canSyncNow(context: Context, game: Game): Boolean =
+        canSyncGame(context, game) && isGameSyncEnabled(context, game)
+
+    /** True when save sync is enabled for [game] (default: true for every safe 3DS title, #17). */
     fun isGameSyncEnabled(context: Context, game: Game): Boolean =
-        hasTitleId(game) && titlePrefs(context).isSyncEnabled(game.titleId)
+        hasTitleId(game) && skipReason(game) == null &&
+            titlePrefs(context).isSyncEnabled(game.titleId)
 
     /** Turns save sync off or back on for [game] (#17). */
     fun setGameSyncEnabled(context: Context, game: Game, enabled: Boolean) {
@@ -284,6 +299,60 @@ object SaveSync {
                 log("restore failed: ${e.javaClass.simpleName}")
                 toast(Words.restoreFailed(game.title, null))
             }
+        }
+    }
+
+    /** Runs a manual sync for [game] from the game menu (S2); [done] runs on the main thread. */
+    fun syncNow(game: Game, done: (SyncNowResult) -> Unit) {
+        val context = CitraApplication.appContext
+        worker.execute {
+            val result = try {
+                val skipped = skipReason(game)
+                when {
+                    !isSignedIn(context) -> SyncNowResult(ok = false, outcome = "not_set_up")
+
+                    skipped != null -> SyncNowResult(
+                        ok = false,
+                        outcome = "skipped_unsafe",
+                        notice = Words.skippedUnsafeTitle(game.title, skipped)
+                    )
+
+                    coordinator.current != null -> SyncNowResult(
+                        ok = false,
+                        outcome = "busy",
+                        notice = Words.syncNowBusy(game.title)
+                    )
+
+                    else -> {
+                        val ui = BackupPrompter { }
+                        val pair = titleAndEngine(context, game)
+                        if (pair == null) {
+                            SyncNowResult(
+                                ok = false,
+                                outcome = "unavailable",
+                                notice = context.getString(R.string.save_sync_unavailable)
+                            )
+                        } else {
+                            val (t, e) = pair
+                            e.syncNow(t, ui).also { r ->
+                                if (r.needsSignIn) {
+                                    needsSignInStore(context).setNeeded(true)
+                                } else if (r.ok) {
+                                    needsSignInStore(context).setNeeded(false)
+                                }
+                            }
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                log("syncNow failed: ${e.javaClass.simpleName}")
+                SyncNowResult(
+                    ok = false,
+                    outcome = "error",
+                    notice = Words.syncNowFailed(game.title, null)
+                )
+            }
+            mainHandler.post { done(result) }
         }
     }
 

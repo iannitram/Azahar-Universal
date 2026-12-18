@@ -62,6 +62,14 @@ data class PushResult(
     val needsSignIn: Boolean = false
 )
 
+/** How a manual per-game "Sync now" ended (S2). */
+data class SyncNowResult(
+    val ok: Boolean,
+    val outcome: String,
+    val notice: String? = null,
+    val needsSignIn: Boolean = false
+)
+
 /**
  * The sync hooks' decisions, kept free of Android so they run in JVM tests (#4).
  *
@@ -291,6 +299,207 @@ class SyncEngine(
                 }
             }
         }
+    }
+
+    /**
+     * Manual per-game sync from the game menu (S2) while the game is not running:
+     * reconciles pending work, flushes any waiting push, pulls the newest save (using newest-wins
+     * on conflict), and pushes so any local changes upload and the open-elsewhere mark is cleared.
+     */
+    fun syncNow(title: SyncTitle, ui: SyncPrompter): SyncNowResult {
+        try {
+            tidy(title)
+        } catch (e: Exception) {
+            log("syncNow tidy failed: ${e.javaClass.simpleName}")
+            val text = Words.couldNotRead(title.name)
+            ui.notice(text)
+            return SyncNowResult(ok = false, outcome = "unreadable", notice = text)
+        }
+
+        if (pushWaiting(title)) {
+            ui.progress(Words.UPLOADING_LAST)
+            val first = push(title, checkpoint = false, ui = ui)
+            log("syncNow push first: ${first.outcome}")
+            if (first.outcome == "not_set_up") {
+                return SyncNowResult(ok = false, outcome = "not_set_up")
+            }
+            if (first.needsSignIn) {
+                val text = Words.signInAgainManual(title.name)
+                ui.notice(text)
+                return SyncNowResult(
+                    ok = false,
+                    outcome = "reauth_needed",
+                    notice = text,
+                    needsSignIn = true
+                )
+            }
+        }
+
+        if (!AzaharLayout.hasMetadata(fs, title.titleId)) {
+            val status = try {
+                stage(title)
+                RelayAnswer.parse(relay.status(title.manifestJson, savesDir(title).path))
+            } catch (_: Exception) {
+                RelayAnswer(ok = false, errorCode = "io")
+            }
+            if (status.notSetUp) return SyncNowResult(ok = false, outcome = "not_set_up")
+            if (!status.ok) {
+                val text = if (status.needsSignIn) {
+                    Words.signInAgainManual(title.name)
+                } else {
+                    Words.syncNowFailed(title.name, status.errorMessage)
+                }
+                ui.notice(text)
+                return SyncNowResult(
+                    ok = false,
+                    outcome = "error_${status.errorCode}",
+                    notice = text,
+                    needsSignIn = status.needsSignIn
+                )
+            }
+            val text = when {
+                status.action == "offline" -> Words.offlineManual(title.name)
+                status.server != null -> Words.startOnceFirst(title.name)
+                else -> Words.nothingToSync(title.name)
+            }
+            ui.notice(text)
+            return SyncNowResult(
+                ok = status.action != "offline",
+                outcome = if (status.action == "offline") "offline" else "not_started_yet",
+                notice = text
+            )
+        }
+
+        val unformatted = title.extdataIds.firstOrNull { e ->
+            AzaharLayout.extdataDir(fs, e)?.let { !AzaharLayout.hasExtdataMetadata(fs, it) } == true
+        }
+        if (unformatted != null) {
+            val text = Words.extdataNotSetUp(title.name)
+            ui.notice(text)
+            return SyncNowResult(ok = false, outcome = "extdata_unformatted", notice = text)
+        }
+
+        var resolve: String? = null
+        var firstSync = false
+        var lastNotice: String? = null
+        while (true) {
+            ui.progress(Words.SYNCING)
+            val answer = try {
+                stage(title)
+                RelayAnswer.parse(relay.pull(title.manifestJson, savesDir(title).path, resolve))
+            } catch (e: Exception) {
+                log("syncNow pull failed: ${e.javaClass.simpleName}")
+                RelayAnswer(ok = false, errorCode = "io", errorMessage = e.message)
+            }
+            if (!answer.ok) {
+                if (answer.notSetUp) return SyncNowResult(ok = false, outcome = "not_set_up")
+                val text = if (answer.needsSignIn) {
+                    Words.signInAgainManual(title.name)
+                } else {
+                    Words.syncNowFailed(title.name, answer.errorMessage)
+                }
+                ui.notice(text)
+                return SyncNowResult(
+                    ok = false,
+                    outcome = "error_${answer.errorCode}",
+                    notice = text,
+                    needsSignIn = answer.needsSignIn
+                )
+            }
+            when (answer.action) {
+                "pulled" -> {
+                    val applied = apply(title, ui, firstSync, answer)
+                    if (!applied) {
+                        return SyncNowResult(
+                            ok = false,
+                            outcome = "write_failed",
+                            notice = Words.notWritten(title.name)
+                        )
+                    }
+                    clearPushWaiting(title)
+                    if (firstSync) {
+                        lastNotice = Words.firstSync(title.name, answer.server?.device)
+                    }
+                    break
+                }
+
+                "noop", "adopted", "pushed" -> {
+                    clearPushWaiting(title)
+                    if (answer.action == "pushed" && answer.mirrorPending) {
+                        lastNotice = Words.mirrorPending(title.name)
+                        ui.notice(lastNotice)
+                    }
+                    break
+                }
+
+                "offline" -> {
+                    val text = Words.offlineManual(title.name)
+                    ui.notice(text)
+                    return SyncNowResult(ok = false, outcome = "offline", notice = text)
+                }
+
+                "held" -> {
+                    val text = Words.heldManual(title.name, answer.heldDevice)
+                    ui.notice(text)
+                    return SyncNowResult(ok = false, outcome = "held", notice = text)
+                }
+
+                "conflict" -> {
+                    if (resolve != null) {
+                        val text = Words.syncNowFailed(title.name, answer.message)
+                        ui.notice(text)
+                        return SyncNowResult(ok = false, outcome = "conflict_again", notice = text)
+                    }
+                    if (answer.local?.revision == null) {
+                        firstSync = true
+                        resolve = KEEP_SERVER
+                        continue
+                    }
+                    val choice = Conflict.resolve(answer.server, answer.local)
+                    val tied = Conflict.isTieOrUnparseable(answer.server, answer.local)
+                    lastNotice = Words.conflictKept(title.name, choice == KEEP_LOCAL, tied)
+                    ui.notice(lastNotice)
+                    resolve = choice
+                }
+
+                else -> {
+                    val text = Words.syncNowFailed(title.name, answer.message)
+                    ui.notice(text)
+                    return SyncNowResult(
+                        ok = false,
+                        outcome = "unknown_${answer.action}",
+                        notice = text
+                    )
+                }
+            }
+        }
+
+        // Push with checkpoint = false so any local changes upload and the open-elsewhere mark
+        // written by pull is cleared immediately.
+        val pushed = push(title, checkpoint = false, ui = ui)
+        if (pushed.done) {
+            checkpointFailedFile(title).delete()
+            val notice = pushed.notice ?: lastNotice ?: Words.syncedNow(title.name)
+            if (pushed.notice == null && lastNotice == null) ui.notice(notice)
+            return SyncNowResult(ok = true, outcome = pushed.outcome, notice = notice)
+        }
+        if (pushed.needsSignIn) {
+            val text = Words.signInAgainManual(title.name)
+            ui.notice(text)
+            return SyncNowResult(
+                ok = false,
+                outcome = "reauth_needed",
+                notice = text,
+                needsSignIn = true
+            )
+        }
+        val text = if (pushed.outcome == "deferred") {
+            Words.offlineManual(title.name)
+        } else {
+            Words.syncNowFailed(title.name, null)
+        }
+        ui.notice(text)
+        return SyncNowResult(ok = false, outcome = pushed.outcome, notice = text)
     }
 
     /** After the game stopped: the push that clears the mark (M3, M4). */
@@ -682,4 +891,27 @@ object Words {
 
     fun mirrorPending(game: String) =
         "$game's save is uploaded, but your second cloud is behind and will catch up next time."
+
+    fun skippedUnsafeTitle(game: String, reason: String) =
+        "Save sync is skipped for $game. $reason"
+
+    fun syncedNow(game: String) = "$game's save is up to date."
+
+    fun offlineManual(game: String) = "No connection: couldn't sync $game right now."
+
+    fun signInAgainManual(game: String) = "Save sync needs you to sign in again to sync $game."
+
+    fun heldManual(game: String, device: String?): String {
+        val where = device?.takeIf { it.isNotBlank() } ?: "another device"
+        return "$game is open on $where. Close it there before syncing here."
+    }
+
+    fun nothingToSync(game: String) = "$game has no save to sync yet."
+
+    fun syncNowBusy(game: String) = "Close the running game before syncing $game."
+
+    fun syncNowFailed(game: String, why: String?): String {
+        val detail = why?.takeIf { it.isNotBlank() }?.let { ": $it" } ?: "."
+        return "Couldn't sync $game$detail The save on this device is unchanged."
+    }
 }

@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="game_library_title">Game library</string>
+    <string name="game_library_description">Browse and install published 3DS games from your cloud.</string>
     <string name="game_library_unavailable">Game library is not available right now.</string>
     <string name="game_library_not_signed_in">Sign in to Save sync to browse and install games.</string>
     <string name="game_library_loading">Checking published games…</string>
@@ -26,4 +27,5 @@
     <string name="game_library_notification_title">Azahar game download</string>
     <string name="game_library_notification_text">Downloading game files…</string>
     <string name="game_library_notification_paused">Game download paused. Open Azahar to resume.</string>
+    <string name="game_library_action_for_game">%1$s %2$s</string>
 </resources>

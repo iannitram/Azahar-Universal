@@ -8,6 +8,10 @@ package org.citra.citra_emu.saverelay
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.view.Gravity
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -30,9 +34,25 @@ object BackupsMenu {
         val cancelled = AtomicBoolean(false)
         val progress: AlertDialog? = if (isActivityAlive(context)) {
             runCatching {
+                val density = context.resources.displayMetrics.density
+                val padH = (24 * density).toInt()
+                val padV = (16 * density).toInt()
+                val gap = (16 * density).toInt()
+                val row = LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(padH, padV, padH, padV)
+                    addView(ProgressBar(context).apply { isIndeterminate = true })
+                    addView(
+                        TextView(context).apply {
+                            setText(R.string.save_backups_loading)
+                            setPadding(gap, 0, 0, 0)
+                        }
+                    )
+                }
                 MaterialAlertDialogBuilder(context)
                     .setTitle(R.string.save_backups)
-                    .setMessage(R.string.save_backups_loading)
+                    .setView(row)
                     .setCancelable(true)
                     .setNegativeButton(android.R.string.cancel) { d, _ -> d.cancel() }
                     .setOnCancelListener { cancelled.set(true) }

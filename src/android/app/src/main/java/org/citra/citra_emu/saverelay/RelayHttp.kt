@@ -79,13 +79,15 @@ class RelayHttp(
     connectTimeoutMs: Long = 20_000,
     readTimeoutMs: Long = 60_000,
     private val log: ((String) -> Unit)? = null,
-    callTimeoutMs: Long = 5 * 60_000L
+    callTimeoutMs: Long = 0L
 ) {
     private val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(connectTimeoutMs, TimeUnit.MILLISECONDS)
         .readTimeout(readTimeoutMs, TimeUnit.MILLISECONDS)
         .writeTimeout(readTimeoutMs, TimeUnit.MILLISECONDS)
-        .callTimeout(callTimeoutMs, TimeUnit.MILLISECONDS)
+        .apply {
+            if (callTimeoutMs > 0L) callTimeout(callTimeoutMs, TimeUnit.MILLISECONDS)
+        }
         .followRedirects(false)
         .followSslRedirects(false)
         // Off: OkHttp's retry-on-failure flag also re-sends after HTTP 408 (no delaying

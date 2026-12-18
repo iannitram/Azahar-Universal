@@ -13,6 +13,7 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
+  pull-requests: write
   id-token: write
   contents: read
   attestations: write
@@ -47,6 +48,11 @@ jobs:
           subject-path: |
             artifacts/*.tar.xz
           sbom-path: artifacts/source.spdx.json
+      - name: Post CI failure summary comment
+        if: failure() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        uses: ./.github/actions/ci-failure-comment
+        with:
+          job-label: source
 
   linux-x86_64:
     runs-on: ubuntu-latest
@@ -104,6 +110,11 @@ jobs:
           subject-path: |
             artifacts/*.AppImage
           sbom-path: artifacts/linux-x86_64-${{ matrix.target }}.spdx.json
+      - name: Post CI failure summary comment
+        if: failure() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        uses: ./.github/actions/ci-failure-comment
+        with:
+          job-label: linux-x86_64 (${{ matrix.target }})
 
   linux-arm64:
     runs-on: ubuntu-24.04-arm
@@ -135,6 +146,11 @@ jobs:
             ${{ github.job }}-${{ matrix.target }}-
       - name: Build
         run: ./.ci/linux.sh
+      - name: Post CI failure summary comment
+        if: failure() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        uses: ./.github/actions/ci-failure-comment
+        with:
+          job-label: linux-arm64 (${{ matrix.target }})
 
   macos:
     if: ${{ github.event_name == 'workflow_dispatch' }} # fork: no macOS CI (owner ruling 2026-12-15, #48); run by hand
@@ -208,6 +224,11 @@ jobs:
           subject-path: |
             artifacts/*.zip
           sbom-path: artifacts/macos.spdx.json
+      - name: Post CI failure summary comment
+        if: failure() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        uses: ./.github/actions/ci-failure-comment
+        with:
+          job-label: macos
 
   windows:
     strategy:
@@ -328,6 +349,11 @@ jobs:
             artifacts/*.zip
             artifacts/*.exe
           sbom-path: artifacts/windows-${{ matrix.target }}.spdx.json
+      - name: Post CI failure summary comment
+        if: failure() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        uses: ./.github/actions/ci-failure-comment
+        with:
+          job-label: windows (${{ matrix.target }})
 
   android:
     runs-on: ubuntu-latest
@@ -410,6 +436,11 @@ jobs:
             src/android/app/artifacts/*.apk
             src/android/app/artifacts/*.aab
           sbom-path: src/android/app/artifacts/android-${{ matrix.target }}.spdx.json
+      - name: Post CI failure summary comment
+        if: failure() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        uses: ./.github/actions/ci-failure-comment
+        with:
+          job-label: android (${{ matrix.target }})
 
   docker:
     strategy:
@@ -458,3 +489,8 @@ jobs:
           subject-path: |
             artifacts/*.dockerimage
           sbom-path: artifacts/docker-room.spdx.json
+      - name: Post CI failure summary comment
+        if: failure() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        uses: ./.github/actions/ci-failure-comment
+        with:
+          job-label: docker (${{ matrix.target }})

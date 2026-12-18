@@ -451,6 +451,7 @@ class SaveSyncAccount(
             val trimmedServer = server.trim()
             if (trimmedServer.isEmpty()) return Words.NEXTCLOUD_SERVER_EMPTY
             if (user.trim().isEmpty()) return Words.NEXTCLOUD_USER_EMPTY
+            if (user.contains('\n') || user.contains('\r')) return Words.NEXTCLOUD_USER_EMPTY
             if (password.isBlank()) return Words.NEXTCLOUD_PASSWORD_EMPTY
             if (password.contains('\n') || password.contains('\r')) {
                 return Words.NEXTCLOUD_PASSWORD_MULTILINE
@@ -458,6 +459,9 @@ class SaveSyncAccount(
             val uri = try {
                 URI(trimmedServer)
             } catch (e: URISyntaxException) {
+                return Words.NEXTCLOUD_SERVER_INVALID
+            }
+            if (uri.userInfo != null || uri.rawQuery != null || uri.rawFragment != null) {
                 return Words.NEXTCLOUD_SERVER_INVALID
             }
             val scheme = uri.scheme?.lowercase()

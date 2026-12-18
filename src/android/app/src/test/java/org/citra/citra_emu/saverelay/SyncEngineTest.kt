@@ -655,20 +655,24 @@ class SyncEngineTest {
     @Test
     fun answersParse() {
         val held = RelayAnswer.parse(
-            """{"ok":true,"command":"pull","data":{"action":"held","held":{"device":"console","since":"t"},"server":null,"local":null}}"""
+            """{"ok":true,"command":"pull","data":{"action":"held",""" +
+                """"held":{"device":"console","since":"t"},"server":null,"local":null}}"""
         )
         assertEquals("held", held.action)
         assertEquals("console", held.heldDevice)
         assertFalse(held.synced)
 
         val conflict = RelayAnswer.parse(
-            """{"ok":true,"command":"pull","data":{"action":"conflict","server":{"device":"console","time":"a","revision":3},"local":{"device":"tablet","time":"b","revision":null}}}"""
+            """{"ok":true,"command":"pull","data":{"action":"conflict",""" +
+                """"server":{"device":"console","time":"a","revision":3},""" +
+                """"local":{"device":"tablet","time":"b","revision":null}}}"""
         )
         assertEquals(3L, conflict.server!!.revision)
         assertNull(conflict.local!!.revision)
 
         val reauth = RelayAnswer.parse(
-            """{"ok":false,"command":"pull","error":{"code":"auth_failed","message":"m","class":"reauth_needed"}}"""
+            """{"ok":false,"command":"pull","error":{"code":"auth_failed",""" +
+                """"message":"m","class":"reauth_needed"}}"""
         )
         assertTrue(reauth.needsSignIn)
         assertTrue(RelayAnswer.parse("""{"ok":false,"error":{"code":"not_set_up"}}""").notSetUp)
@@ -834,7 +838,10 @@ class SyncEngineTest {
         assertEquals("held_play_anyway", launch.outcome)
         assertArrayEquals("tablet offline play".toByteArray(), read("$save/main"))
         assertEquals("console", service.mark)
-        assertTrue(ui.notices.single().contains("open on another device"))
+        val notice = ui.notices.single()
+        assertEquals(Words.playingAnyway(title.name), notice)
+        assertTrue(notice.contains("the newer save is kept"))
+        assertTrue(notice.contains("saved as a backup"))
 
         // Checkpoint and quit must not overwrite another device's mark or clobber its save.
         val cp = engine.checkpoint(title)

@@ -148,7 +148,8 @@ class FakeRelay(val service: FakeService, val device: String = "tablet") : Relay
         """{"device":"$device","time":"${service.stamp(time)}","revision":${revision ?: "null"}}"""
 
     private fun error(command: String, code: String) =
-        """{"ok":false,"command":"$command","error":{"code":"$code","message":"fake $code","class":"fatal"}}"""
+        """{"ok":false,"command":"$command","error":{"code":"$code",""" +
+            """"message":"fake $code","class":"fatal"}}"""
 
     private fun sync(
         command: String,

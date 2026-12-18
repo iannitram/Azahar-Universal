@@ -295,17 +295,17 @@ class SyncEngine(
     ): PushResult {
         val answer = try {
             if (checkpoint) {
-                // #38: a checkpoint runs while the game is open, so it must not tidy: tidy calls
-                // retryPendingExtdata, which would replace the game's newer extdata with older
-                // pulled data. A resume since the checkpoint was queued means the game is already
-                // back and the copy would be torn: check it first, touching nothing.
+                // #38: a checkpoint runs while the game is open, so it must not tidy: tidy
+                // touches pending extdata and user/ on disk. A resume since the checkpoint was
+                // queued means the game is already back and the copy would be torn: check it
+                // first, touching nothing.
                 if (resumeStamp() != queuedStamp) {
                     log("checkpoint discarded: the game resumed since it was queued")
                     return PushResult(false, "changed")
                 }
-                // localFiles reads a pending copy in preference to the real folder, so a
-                // checkpoint must not upload while some pending extdata is ready to install: the
-                // quit push installs it as today. Pending data without its folder does not block.
+                // #38, #61: a checkpoint must not upload while some pending extdata is ready to
+                // reconcile with a newly created folder: the quit push handles it once the game
+                // stops. Pending data without its folder does not block.
                 if (SaveMap.readyPendingExtdata(fs, title.titleId, title.extdataIds).isNotEmpty()) {
                     log("checkpoint discarded: pulled extdata is ready to install")
                     return PushResult(false, "changed")
@@ -361,7 +361,13 @@ class SyncEngine(
         if (resumeStamp() != queuedStamp) return false
         val before = sourceFingerprint(title)
         stage(title)
-        if (resumeStamp() == queuedStamp && sourceFingerprint(title) == before) return true
+        if (
+            resumeStamp() == queuedStamp &&
+            SaveMap.readyPendingExtdata(fs, title.titleId, title.extdataIds).isEmpty() &&
+            sourceFingerprint(title) == before
+        ) {
+            return true
+        }
         savesDir(title).deleteRecursively()
         return false
     }
@@ -373,10 +379,14 @@ class SyncEngine(
                 "${entry.path}|${entry.size}|${entry.mtime}|${entry.sha256}"
             }
 
-    /** Finishes a pull that was cut short and writes extdata that waited for its folder. */
+    /**
+     * Finishes a pull that was cut short and reconciles pending extdata: installs it into a newly
+     * formatted empty `user/` folder, or keeps the game's data and discards pending when the game
+     * has already written files there (#61).
+     */
     private fun tidy(title: SyncTitle) {
         SaveMap.recover(fs, title.titleId, title.extdataIds)
-        SaveMap.retryPendingExtdata(fs, title.titleId, title.extdataIds)
+        SaveMap.retryPendingExtdata(fs, title.titleId, title.extdataIds, keepExisting = true)
     }
 
     /**

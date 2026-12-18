@@ -6,6 +6,7 @@
 package org.citra.citra_emu.saverelay
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.os.Handler
 import android.os.Looper
 import android.widget.Toast
@@ -70,6 +71,7 @@ object SaveSync {
 
     private const val LINK_CLASS = "org.citra.citra_emu.saverelay.SaveRelayLink"
     private const val ACCOUNT_CLASS = "org.citra.citra_emu.saverelay.SaveRelayAccount"
+    private const val PREFS_NAME = "save_sync_prefs"
 
     private val worker: ExecutorService = Executors.newSingleThreadExecutor { r ->
         Thread(r, "SaveSync").apply { isDaemon = false }
@@ -82,7 +84,12 @@ object SaveSync {
         quitWaitMs = QUIT_WAIT_MS,
         onFallbackNotice = { text -> toast(text) },
         log = { log(it) },
-        keepAlive = WorkKeepAlive()
+        keepAlive = WorkKeepAlive(),
+        onSignInNeeded = { needsSignInStore(CitraApplication.appContext).setNeeded(true) },
+        onSyncSucceeded = { needsSignInStore(CitraApplication.appContext).setNeeded(false) },
+        isTitleEnabled = { titleId ->
+            titlePrefs(CitraApplication.appContext).isSyncEnabled(titleId)
+        }
     )
 
     private val hosts = WeakHashMap<AppCompatActivity, AndroidHost>()
@@ -98,6 +105,18 @@ object SaveSync {
 
     /** True when save-relay has been set up on this device (a service signed in, #5). */
     fun isSignedIn(context: Context): Boolean = isLinked && paths(context).configFile.isFile
+
+    private fun prefStore(context: Context): SyncPreferenceStore =
+        SharedPreferencesSyncStore(
+            context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        )
+
+    /** Per-game sync opt-out preferences (#17), stored in the app's private SharedPreferences. */
+    fun titlePrefs(context: Context): TitleSyncPrefs = TitleSyncPrefs(prefStore(context))
+
+    /** Tracks whether the signed-in service needs a fresh sign-in (#36). */
+    fun needsSignInStore(context: Context): NeedsSignInStore =
+        PreferenceNeedsSignInStore(prefStore(context))
 
     @Synchronized
     private fun relay(context: Context): RelayClient? {
@@ -170,6 +189,10 @@ object SaveSync {
             coordinator.openNone()
             return null
         }
+        if (!isGameSyncEnabled(context, game)) {
+            coordinator.openNone()
+            return null
+        }
         val inner = coordinator.open {
             val (t, e) = titleAndEngine(context, game) ?: return@open null
             SessionSetup(t, e)
@@ -210,6 +233,21 @@ object SaveSync {
     /** True when the game's menu should offer its save backups: signed in and a 3DS title. */
     fun canShowBackups(context: Context, game: Game): Boolean =
         isSignedIn(context) && hasTitleId(game)
+
+    /** True when the game's menu should show the per-game "Sync this game" switch (#17). */
+    fun canSyncGame(context: Context, game: Game): Boolean =
+        isSignedIn(context) && hasTitleId(game)
+
+    /** True when save sync is enabled for [game] (default: true for every 3DS title, #17). */
+    fun isGameSyncEnabled(context: Context, game: Game): Boolean =
+        hasTitleId(game) && titlePrefs(context).isSyncEnabled(game.titleId)
+
+    /** Turns save sync off or back on for [game] (#17). */
+    fun setGameSyncEnabled(context: Context, game: Game, enabled: Boolean) {
+        if (hasTitleId(game)) {
+            titlePrefs(context).setSyncEnabled(game.titleId, enabled)
+        }
+    }
 
     /** The game's backups, newest first, for the menu; [done] runs on the main thread. */
     fun listBackups(game: Game, done: (List<Backup>?) -> Unit) {
@@ -325,6 +363,20 @@ object SaveSync {
             dialog.setOnDismissListener { notices.remove(dialog) }
         }
 
+        override fun showSignInAgainNotice(text: String) {
+            val a = ref.get() ?: return
+            if (a.isFinishing || a.isDestroyed) return
+            val dialog = MaterialAlertDialogBuilder(a)
+                .setMessage(text)
+                .setPositiveButton(R.string.save_sync_sign_in_again) { _, _ ->
+                    SaveSyncScreen.startSignInAgain(a)
+                }
+                .setNegativeButton(android.R.string.ok, null)
+                .show()
+            notices += dialog
+            dialog.setOnDismissListener { notices.remove(dialog) }
+        }
+
         /** Dismisses the notices still open, so a host going away leaves no window behind. */
         fun dismissNotices() {
             val open = notices.toList()
@@ -392,4 +444,19 @@ private class BackupPrompter(private val show: (String) -> Unit) : SyncPrompter 
 
     override fun askConflict(gameName: String, server: RelaySide?, local: RelaySide?) =
         ConflictChoice.CANCEL
+}
+
+private class SharedPreferencesSyncStore(
+    private val prefs: SharedPreferences
+) : SyncPreferenceStore {
+    override fun getBoolean(key: String, defaultValue: Boolean): Boolean =
+        prefs.getBoolean(key, defaultValue)
+
+    override fun putBoolean(key: String, value: Boolean) {
+        prefs.edit().putBoolean(key, value).apply()
+    }
+
+    override fun remove(key: String) {
+        prefs.edit().remove(key).apply()
+    }
 }

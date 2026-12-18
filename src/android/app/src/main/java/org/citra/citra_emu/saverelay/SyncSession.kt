@@ -46,6 +46,12 @@ interface SyncHost {
     fun runOnUi(block: () -> Unit)
     fun showProgress(text: String)
     fun showNotice(text: String)
+
+    /** Shows a notice that needs a fresh sign-in, offering a "Sign in again" action (#36). */
+    fun showSignInAgainNotice(text: String) {
+        showNotice(text)
+    }
+
     fun showPrompt(
         message: String,
         options: List<String>,
@@ -69,7 +75,10 @@ class SyncCoordinator(
     private val recreateWaitMs: Long = 5000L,
     private val onFallbackNotice: (String) -> Unit = {},
     private val log: (String) -> Unit = {},
-    private val keepAlive: KeepAlive = KeepAlive.None
+    private val keepAlive: KeepAlive = KeepAlive.None,
+    private val onSignInNeeded: () -> Unit = {},
+    private val onSyncSucceeded: () -> Unit = {},
+    private val isTitleEnabled: (String) -> Boolean = { true }
 ) {
     private val lock = Any()
 
@@ -387,7 +396,8 @@ class SyncCoordinator(
         private var engine: SyncEngine? = null
 
         @Volatile
-        private var title: SyncTitle? = null
+        internal var title: SyncTitle? = null
+            private set
 
         @Volatile
         private var launch: LaunchResult? = null
@@ -480,9 +490,20 @@ class SyncCoordinator(
                             outcome = "unavailable"
                         )
                     }
+                    if (!isTitleEnabled(setup.title.titleId)) {
+                        return@submit LaunchResult(
+                            boot = true,
+                            pushAtQuit = false,
+                            outcome = "disabled"
+                        )
+                    }
                     title = setup.title
                     engine = setup.engine
-                    setup.engine.launch(setup.title, prompter)
+                    val launchResult = setup.engine.launch(setup.title, prompter)
+                    if (launchResult.outcome in SYNCED_OUTCOMES) {
+                        onSyncSucceeded()
+                    }
+                    launchResult
                 }.get()
             } catch (e: Exception) {
                 log("launch sync failed: ${e.javaClass.simpleName}")
@@ -519,7 +540,12 @@ class SyncCoordinator(
             if (!ended.compareAndSet(false, true)) return
             val e = engine
             val t = title
-            if (launch?.pushAtQuit != true || e == null || t == null) {
+            if (
+                launch?.pushAtQuit != true ||
+                e == null ||
+                t == null ||
+                !isTitleEnabled(t.titleId)
+            ) {
                 completeDone()
                 return
             }
@@ -557,7 +583,15 @@ class SyncCoordinator(
         fun checkpoint(timeoutMs: Long) {
             val e = engine
             val t = title
-            if (!booted || cancelled || ended.get() || current !== this || e == null || t == null) {
+            if (
+                !booted ||
+                cancelled ||
+                ended.get() ||
+                current !== this ||
+                e == null ||
+                t == null ||
+                !isTitleEnabled(t.titleId)
+            ) {
                 return
             }
             val queuedStamp = resumeStamp
@@ -604,6 +638,8 @@ class SyncCoordinator(
         }
 
         override fun notice(text: String) {
+            val signInAgain = isSignInAgainNotice(text)
+            if (signInAgain) onSignInNeeded()
             if (session.cancelled) return
             val h = awaitActiveHost { session.cancelled }
             if (session.cancelled) return
@@ -614,11 +650,21 @@ class SyncCoordinator(
             h.runOnUi {
                 if (session.cancelled) return@runOnUi
                 if (h.isAlive && !h.isChangingConfigurations) {
-                    h.showNotice(text)
+                    if (signInAgain) {
+                        h.showSignInAgainNotice(text)
+                    } else {
+                        h.showNotice(text)
+                    }
                 } else {
                     onFallbackNotice(text)
                 }
             }
+        }
+
+        private fun isSignInAgainNotice(text: String): Boolean {
+            val name = session.title?.name
+            return (name != null && text == Words.signInAgain(name)) ||
+                text.startsWith(SIGN_IN_AGAIN_PREFIX)
         }
 
         override fun askHeld(gameName: String, device: String, since: String): HeldChoice = ask(
@@ -707,5 +753,10 @@ class SyncCoordinator(
                 }
             }
         }
+    }
+
+    companion object {
+        private const val SIGN_IN_AGAIN_PREFIX = "Save sync needs you to sign in again."
+        private val SYNCED_OUTCOMES = setOf("pulled", "first_sync", "pushed", "noop", "adopted")
     }
 }

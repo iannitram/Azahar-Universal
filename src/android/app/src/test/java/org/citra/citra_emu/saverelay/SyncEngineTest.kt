@@ -1043,4 +1043,154 @@ class SyncEngineTest {
         assertTrue(result.done)
         assertEquals(listOf(extId), SaveMap.pendingIds(fs, id))
     }
+
+    /**
+     * #61: once the game creates its extdata folder and writes player files into `user/`, quit
+     * keeps the game's bytes, pushes them instead of the older pending copy and clears pending.
+     */
+    @Test
+    fun quitWithGameWrittenExtdataKeepsGameBytesAndPushesThem() {
+        consoleHasPushed()
+        put("$data/${AzaharLayout.METADATA_FILE}", ByteArray(16))
+        put("$save/main", freshSave)
+        engine.launch(title, FakePrompter())
+        assertEquals(listOf(extId), SaveMap.pendingIds(fs, id))
+
+        put("$ext/metadata", ByteArray(16) { 7 })
+        val gameExt = "game written extdata".toByteArray()
+        put("$ext/user/a.dat", gameExt)
+
+        // Even before tidy, localFiles reads the game's folder data rather than older pending.
+        val localExt = SaveMap.localFiles(fs, id, title.extdataIds)
+            .single { it.first.path == "extdata/0000f0e1/a.dat" }
+        assertEquals(SaveMap.sha256(gameExt.inputStream()), localExt.first.sha256)
+
+        val quit = engine.quit(title)
+
+        assertTrue(quit.done)
+        assertEquals("pushed", quit.outcome)
+        assertArrayEquals(gameExt, read("$ext/user/a.dat"))
+        assertArrayEquals(gameExt, service.current!!.files["extdata/0000f0e1/a.dat"])
+        assertTrue(SaveMap.pendingIds(fs, id).isEmpty())
+    }
+
+    /** #61: a launch after the game wrote extdata keeps the game's bytes instead of pending. */
+    @Test
+    fun launchWithGameWrittenExtdataKeepsGameBytes() {
+        consoleHasPushed()
+        put("$data/${AzaharLayout.METADATA_FILE}", ByteArray(16))
+        put("$save/main", freshSave)
+        engine.launch(title, FakePrompter())
+        assertEquals(listOf(extId), SaveMap.pendingIds(fs, id))
+
+        put("$ext/metadata", ByteArray(16) { 7 })
+        val gameExt = "game written extdata".toByteArray()
+        put("$ext/user/a.dat", gameExt)
+
+        val launch = engine.launch(title, FakePrompter())
+
+        assertTrue(launch.boot)
+        assertEquals("pushed", launch.outcome)
+        assertArrayEquals(gameExt, read("$ext/user/a.dat"))
+        assertArrayEquals(gameExt, service.current!!.files["extdata/0000f0e1/a.dat"])
+        assertTrue(SaveMap.pendingIds(fs, id).isEmpty())
+    }
+
+    /**
+     * #61: restoreBackup does not let pending overwrite game-written extdata before staging, so
+     * the game's bytes are backed up before the chosen backup is restored.
+     */
+    @Test
+    fun restoreBackupWithGameWrittenExtdataBacksUpGameBytes() {
+        consoleHasPushed()
+        put("$data/${AzaharLayout.METADATA_FILE}", ByteArray(16))
+        put("$save/main", freshSave)
+        engine.launch(title, FakePrompter())
+        assertEquals(listOf(extId), SaveMap.pendingIds(fs, id))
+
+        put("$ext/metadata", ByteArray(16) { 7 })
+        val gameExt = "game written extdata".toByteArray()
+        put("$ext/user/a.dat", gameExt)
+
+        val ui = FakePrompter()
+        assertTrue(engine.restoreBackup(title, "b0", ui))
+
+        assertTrue(
+            service.backups.any {
+                it.files["extdata/0000f0e1/a.dat"]?.contentEquals(gameExt) == true
+            }
+        )
+        assertTrue(SaveMap.pendingIds(fs, id).isEmpty())
+    }
+
+    /** #61: a failed restoreBackup leaves game-written extdata intact on disk. */
+    @Test
+    fun restoreBackupFailedWithGameWrittenExtdataKeepsGameBytesOnDisk() {
+        consoleHasPushed()
+        put("$data/${AzaharLayout.METADATA_FILE}", ByteArray(16))
+        put("$save/main", freshSave)
+        engine.launch(title, FakePrompter())
+        assertEquals(listOf(extId), SaveMap.pendingIds(fs, id))
+
+        put("$ext/metadata", ByteArray(16) { 7 })
+        val gameExt = "game written extdata".toByteArray()
+        put("$ext/user/a.dat", gameExt)
+
+        assertFalse(engine.restoreBackup(title, "b999", FakePrompter()))
+        assertArrayEquals(gameExt, read("$ext/user/a.dat"))
+        assertTrue(SaveMap.pendingIds(fs, id).isEmpty())
+    }
+
+    /**
+     * #61: a newly formatted extdata folder with `metadata` and an empty `user/` still receives
+     * the pending copy.
+     */
+    @Test
+    fun newlyFormattedEmptyExtdataStillReceivesPendingCopy() {
+        consoleHasPushed()
+        put("$data/${AzaharLayout.METADATA_FILE}", ByteArray(16))
+        put("$save/main", freshSave)
+        engine.launch(title, FakePrompter())
+        assertEquals(listOf(extId), SaveMap.pendingIds(fs, id))
+
+        put("$ext/metadata", ByteArray(16) { 7 })
+        File(user, "$ext/user").mkdirs()
+
+        val quit = engine.quit(title)
+
+        assertTrue(quit.done)
+        assertArrayEquals(consoleExt, read("$ext/user/a.dat"))
+        assertArrayEquals(consoleExt, service.current!!.files["extdata/0000f0e1/a.dat"])
+        assertTrue(SaveMap.pendingIds(fs, id).isEmpty())
+    }
+
+    /**
+     * #61: if extdata `metadata` appears between the pre-stage ready check and staging, the
+     * checkpoint discards its staged copy and sends nothing.
+     */
+    @Test
+    fun aCheckpointDiscardsWhenExtdataMetadataAppearsMidCopy() {
+        consoleHasPushed()
+        put("$data/${AzaharLayout.METADATA_FILE}", ByteArray(16))
+        put("$save/main", freshSave)
+        engine.launch(title, FakePrompter())
+        assertEquals(listOf(extId), SaveMap.pendingIds(fs, id))
+        assertNull(AzaharLayout.extdataDir(fs, extId))
+        val callsBefore = relay.calls.size
+
+        val racing = SyncEngine(
+            relay,
+            midCopyFs { put("$ext/metadata", ByteArray(16) { 7 }) },
+            work
+        )
+        val result = racing.checkpoint(title)
+
+        assertFalse(result.done)
+        assertEquals("changed", result.outcome)
+        assertEquals(callsBefore, relay.calls.size)
+        assertFalse(racing.savesDir(title).exists())
+        assertFalse(racing.checkpointFailedFile(title).isFile)
+        assertEquals(listOf(extId), SaveMap.pendingIds(fs, id))
+        assertFalse(File(user, "$ext/user/a.dat").exists())
+    }
 }

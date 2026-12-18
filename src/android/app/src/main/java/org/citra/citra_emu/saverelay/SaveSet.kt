@@ -230,9 +230,11 @@ object SaveMap {
     ): LocalSave {
         val id = AzaharLayout.normalizeTitleId(titleId)
         val save = AzaharLayout.saveDir(id)
-        val ids = (extdataIds.map { AzaharLayout.requireExtdataId(it) } + pendingIds(fs, id))
-            .distinct()
-        val sources = ids.mapNotNull { e -> extdataSource(fs, id, e)?.let { e to it } }
+        val ownIds = extdataIds.map { AzaharLayout.requireExtdataId(it) }.distinct()
+        val ids = (ownIds + pendingIds(fs, id)).distinct()
+        val sources = ids.mapNotNull { e ->
+            extdataSource(fs, id, e, e in ownIds)?.let { e to it }
+        }
         if (!fs.isDirectory(save) && sources.isEmpty()) return LocalSave.NoFolder
         val entries = scan(fs, save, SAVEDATA_PREFIX) +
             sources.flatMap { (e, source) -> scan(fs, source.first, extdataPrefix(e)) }
@@ -249,19 +251,36 @@ object SaveMap {
     }
 
     /**
-     * Where one extdata id's files are read from: its pending copy when there is one, else its
-     * `user/` folder; the flag says whether it is the pending copy. Null when neither exists.
+     * Where one extdata id's files are read from: its `user/` folder when it belongs to this title,
+     * has Azahar's `metadata` and already holds player files (so newer game data is never shadowed
+     * by an older pending copy), else its pending copy when there is one, else its `user/` folder.
+     * The flag says whether it is the pending copy. Null when neither exists.
      */
     private fun extdataSource(
         fs: SaveFs,
         titleId: String,
-        extdataId: Long
+        extdataId: Long,
+        owned: Boolean
     ): Pair<String, Boolean>? {
+        val dir = AzaharLayout.extdataDir(fs, extdataId)
+        if (
+            owned &&
+            dir != null &&
+            AzaharLayout.hasExtdataMetadata(fs, dir) &&
+            hasExtdataUserFiles(fs, dir)
+        ) {
+            return "$dir/${AzaharLayout.EXTDATA_USER}" to false
+        }
         val pending = pendingDir(titleId, extdataId)
         if (fs.isDirectory(pending)) return pending to true
-        val dir = AzaharLayout.extdataDir(fs, extdataId) ?: return null
+        if (!owned || dir == null) return null
         return "$dir/${AzaharLayout.EXTDATA_USER}" to false
     }
+
+    /** True when the extdata folder [dir] has player files in its `user/` folder. */
+    private fun hasExtdataUserFiles(fs: SaveFs, dir: String): Boolean =
+        AzaharLayout.filesUnder(fs, "$dir/${AzaharLayout.EXTDATA_USER}")
+            .any { rel -> rel.split('/').none { it.startsWith(RESERVED_PREFIX) } }
 
     /** The ids that have pulled extdata waiting in [PENDING_NAME], sorted. */
     fun pendingIds(fs: SaveFs, titleId: String): List<Long> {
@@ -285,8 +304,8 @@ object SaveMap {
         extdataIds: List<Long> = AzaharLayout.defaultExtdataIds(titleId)
     ): List<Pair<FileEntry, String>> {
         val id = AzaharLayout.normalizeTitleId(titleId)
-        val ids = (extdataIds.map { AzaharLayout.requireExtdataId(it) } + pendingIds(fs, id))
-            .distinct()
+        val ownIds = extdataIds.map { AzaharLayout.requireExtdataId(it) }.distinct()
+        val ids = (ownIds + pendingIds(fs, id)).distinct()
         val save = AzaharLayout.saveDir(id)
         val withSource = { dir: String, prefix: String ->
             scan(fs, dir, prefix).map { it to "$dir/${it.path.removePrefix(prefix)}" }
@@ -294,8 +313,9 @@ object SaveMap {
         return (
             withSource(save, SAVEDATA_PREFIX) +
                 ids.flatMap { e ->
-                    extdataSource(fs, id, e)?.let { withSource(it.first, extdataPrefix(e)) }
-                        ?: emptyList()
+                    extdataSource(fs, id, e, e in ownIds)?.let {
+                        withSource(it.first, extdataPrefix(e))
+                    } ?: emptyList()
                 }
             ).sortedWith(compareBy(pathOrder) { it.first.path })
     }
@@ -550,12 +570,15 @@ object SaveMap {
      * Writes extdata a pull left pending, once the game has made the title's extdata folder with
      * its `metadata`: for each such id the pending files replace `user/` whole, as a pull would,
      * and that id's pending copy is then deleted; ids whose folder (or `metadata`) is still
-     * missing stay pending for next time. Returns true when it wrote any.
+     * missing stay pending for next time. When [keepExisting] is true (#61), an id whose `user/`
+     * folder already has player files written by the game is kept as is and its superseded pending
+     * copy is discarded instead of overwriting the game's data. Returns true when it wrote any.
      */
     fun retryPendingExtdata(
         fs: SaveFs,
         titleId: String,
-        extdataIds: List<Long> = AzaharLayout.defaultExtdataIds(titleId)
+        extdataIds: List<Long> = AzaharLayout.defaultExtdataIds(titleId),
+        keepExisting: Boolean = false
     ): Boolean {
         val id = AzaharLayout.normalizeTitleId(titleId)
         val ids = extdataIds.map { AzaharLayout.requireExtdataId(it) }.distinct()
@@ -563,9 +586,14 @@ object SaveMap {
         val pending = pendingIds(fs, id)
         val ready = pending.filter { pendingReady(fs, it, ids) }
         if (ready.isEmpty()) return false
+        val toInstall = if (keepExisting) {
+            ready.filter { e -> !hasExtdataUserFiles(fs, AzaharLayout.extdataDir(fs, e)!!) }
+        } else {
+            ready
+        }
         val swaps = mutableListOf<Swap>()
         val staged = mutableListOf<Triple<IncomingFile, String, () -> InputStream>>()
-        for (e in ready) {
+        for (e in toInstall) {
             val swap = extdataSwap(AzaharLayout.extdataDir(fs, e)!!, e)
             swaps += swap
             val dir = pendingDir(id, e)
@@ -580,8 +608,8 @@ object SaveMap {
         val dropPending =
             reshapePending(fs, id, emptyList(), pending - ready.toSet(), swaps, staged)
         stageAndCommit(fs, id, swaps, dropPending, staged)
-        recover(fs, id, ids + ready)
-        return true
+        recover(fs, id, ids + toInstall)
+        return toInstall.isNotEmpty()
     }
 
     /**

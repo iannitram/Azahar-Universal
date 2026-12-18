@@ -4,6 +4,8 @@
 
 package org.citra.citra_emu.saverelay
 
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -467,6 +469,203 @@ class SaveSyncAccountTest {
         assertNull(acct.signInAgainService())
         assertFalse(store.isNeeded())
     }
+
+    // --- save-relay#732 (X24): Two-cloud mirror ---
+
+    @Test
+    fun noSecondCloudHidesMirrorForSignedOutAndNextcloudAndOffersOppositeForDropboxAndDrive() {
+        assertNull(account.mirrorCandidate(null))
+        assertNull(account.current().mirror)
+        assertEquals(MirrorStatus.None, account.mirrorStatus())
+        assertNull(SaveSyncAccount.Words.mirrorStatusLine(MirrorStatus.None))
+
+        relay.status = FakeAccountRelay.signedInStatus("dropbox", FakeAccountRelay.ACCOUNT)
+        assertEquals(SyncService.GOOGLE_DRIVE, account.mirrorCandidate(account.current().signedIn))
+
+        relay.status = FakeAccountRelay.signedInStatus("gdrive", FakeAccountRelay.GDRIVE_ACCOUNT)
+        assertEquals(SyncService.DROPBOX, account.mirrorCandidate(account.current().signedIn))
+
+        relay.status = FakeAccountRelay.signedInStatus("nextcloud", FakeAccountRelay.NC_ACCOUNT)
+        assertNull(account.mirrorCandidate(account.current().signedIn))
+    }
+
+    @Test
+    fun addingSecondCloudSignsInThroughMirrorFlowAndReadsMirrorAccount() {
+        relay.status = FakeAccountRelay.signedInStatus("dropbox", FakeAccountRelay.ACCOUNT)
+        relay.calls.clear()
+
+        var openedPage: String? = null
+        val screen = account.signInMirror(SyncService.GOOGLE_DRIVE) { openedPage = it }
+
+        assertEquals(SignedIn(SyncService.DROPBOX, FakeAccountRelay.ACCOUNT), screen.signedIn)
+        assertEquals(
+            MirrorAccount(SyncService.GOOGLE_DRIVE, FakeAccountRelay.GDRIVE_ACCOUNT, true),
+            screen.mirror
+        )
+        assertNull(screen.note)
+        assertEquals(FakeAccountRelay.GDRIVE_PAGE, openedPage)
+        assertEquals(listOf("status", "mirrorStart:gdrive", "mirrorFinish", "status"), relay.calls)
+    }
+
+    @Test
+    fun mirrorStatusParsesInSyncAndBehindCountsAndUnreachable() {
+        relay.mirrorStatusAnswer = FakeAccountRelay.mirrorStatusJson(
+            primary = "dropbox",
+            secondary = "gdrive",
+            games = listOf("3ds-0004000000f0e100" to "in_sync"),
+            pending = emptyList()
+        )
+        val inSync = account.mirrorStatus()
+        assertEquals(MirrorStatus.InSync(SyncService.DROPBOX, SyncService.GOOGLE_DRIVE), inSync)
+        assertEquals(
+            "Dropbox and Google Drive are in sync",
+            SaveSyncAccount.Words.mirrorStatusLine(inSync)
+        )
+
+        relay.mirrorStatusAnswer = FakeAccountRelay.mirrorStatusJson(
+            primary = "dropbox",
+            secondary = "gdrive",
+            games = listOf("3ds-0004000000f0e100" to "fast_forward"),
+            pending = listOf("3ds-0004000000f0e100")
+        )
+        val behindOne = account.mirrorStatus()
+        assertEquals(
+            MirrorStatus.Behind(SyncService.DROPBOX, SyncService.GOOGLE_DRIVE, 1),
+            behindOne
+        )
+        assertEquals(
+            "Google Drive is behind: 1 game",
+            SaveSyncAccount.Words.mirrorStatusLine(behindOne)
+        )
+
+        relay.mirrorStatusAnswer = FakeAccountRelay.mirrorStatusJson(
+            primary = "dropbox",
+            secondary = "gdrive",
+            games = listOf(
+                "3ds-0004000000f0e100" to "fast_forward",
+                "3ds-0004000000f0e200" to "seed"
+            ),
+            pending = listOf("3ds-0004000000f0e100", "3ds-0004000000f0e200")
+        )
+        val behindTwo = account.mirrorStatus()
+        assertEquals(
+            MirrorStatus.Behind(SyncService.DROPBOX, SyncService.GOOGLE_DRIVE, 2),
+            behindTwo
+        )
+        assertEquals(
+            "Google Drive is behind: 2 games",
+            SaveSyncAccount.Words.mirrorStatusLine(behindTwo)
+        )
+
+        relay.mirrorStatusAnswer = FakeAccountRelay.mirrorStatusJson(
+            primary = "dropbox",
+            secondary = "gdrive",
+            games = emptyList(),
+            pending = emptyList(),
+            secondaryUnreachable = true
+        )
+        val unreachable = account.mirrorStatus()
+        assertEquals(
+            "Couldn't reach Google Drive",
+            SaveSyncAccount.Words.mirrorStatusLine(unreachable)
+        )
+    }
+
+    @Test
+    fun mirrorSignInFailurePreservesPrimaryAndExplainsWhy() {
+        relay.status = FakeAccountRelay.signedInStatus("dropbox", FakeAccountRelay.ACCOUNT)
+        relay.mirrorStartAnswer = FakeAccountRelay.error("start_failed")
+
+        val startFail = account.signInMirror(SyncService.GOOGLE_DRIVE) {}
+        assertEquals(SignedIn(SyncService.DROPBOX, FakeAccountRelay.ACCOUNT), startFail.signedIn)
+        assertNull(startFail.mirror)
+        assertEquals("The sign-in did not finish. Try again. Nothing changed.", startFail.note)
+        assertFalse(relay.calls.contains("mirrorFinish"))
+
+        relay.calls.clear()
+        relay.mirrorStartAnswer = FakeAccountRelay.OK
+        relay.mirrorFinishAnswer = FakeAccountRelay.error("cancelled")
+        val cancelled = account.signInMirror(SyncService.GOOGLE_DRIVE) {}
+        assertEquals(SignedIn(SyncService.DROPBOX, FakeAccountRelay.ACCOUNT), cancelled.signedIn)
+        assertNull(cancelled.mirror)
+        assertEquals("The sign-in was cancelled. Nothing changed.", cancelled.note)
+
+        relay.mirrorFinishAnswer = FakeAccountRelay.error("auth_failed")
+        val authFail = account.signInMirror(SyncService.GOOGLE_DRIVE) {}
+        assertEquals(
+            "Google Drive did not accept the sign-in. Try again. Nothing changed.",
+            authFail.note
+        )
+    }
+
+    @Test
+    fun mirrorOffRemovesSecondCloudAndKeepsPrimary() {
+        relay.status = FakeAccountRelay.signedInStatus(
+            "dropbox",
+            FakeAccountRelay.ACCOUNT,
+            mirrorService = "gdrive",
+            mirrorAccount = FakeAccountRelay.GDRIVE_ACCOUNT
+        )
+        relay.calls.clear()
+
+        val removed = account.removeMirror()
+        assertEquals(SignedIn(SyncService.DROPBOX, FakeAccountRelay.ACCOUNT), removed.signedIn)
+        assertNull(removed.mirror)
+        assertNull(removed.note)
+        assertEquals(listOf("mirrorOff", "status"), relay.calls)
+
+        relay.status = FakeAccountRelay.signedInStatus(
+            "dropbox",
+            FakeAccountRelay.ACCOUNT,
+            mirrorService = "gdrive",
+            mirrorAccount = FakeAccountRelay.GDRIVE_ACCOUNT
+        )
+        relay.mirrorOffAnswer = FakeAccountRelay.error("credential_failed")
+        val failed = account.removeMirror()
+        assertNotNull(failed.mirror)
+        assertEquals(SaveSyncAccount.Words.MIRROR_REMOVE_FAILED, failed.note)
+    }
+
+    @Test
+    fun mirrorSyncTracksBusyStateAndPreventsConcurrentDoubleFire() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        relay.onMirrorSync = {
+            entered.countDown()
+            release.await(5, TimeUnit.SECONDS)
+        }
+        relay.mirrorSyncAnswer = FakeAccountRelay.mirrorSyncJson(
+            synced = listOf("3ds-0004000000f0e100"),
+            pending = emptyList()
+        )
+
+        var firstOutcome: MirrorSyncOutcome? = null
+        val worker = Thread { firstOutcome = account.syncMirror() }
+        worker.start()
+
+        assertTrue(entered.await(5, TimeUnit.SECONDS))
+        assertTrue(account.mirrorSyncBusy)
+
+        val concurrent = account.syncMirror()
+        assertFalse(concurrent.started)
+        assertFalse(concurrent.ok)
+
+        release.countDown()
+        worker.join(5000)
+
+        assertFalse(account.mirrorSyncBusy)
+        assertEquals(
+            MirrorSyncOutcome(
+                started = true,
+                ok = true,
+                syncedCount = 1,
+                pendingCount = 0,
+                note = "Second cloud is now in sync."
+            ),
+            firstOutcome
+        )
+        assertEquals(1, relay.calls.count { it == "mirrorSync" })
+    }
 }
 
 /** A fake of the save-relay account calls, and the helper's cancel and foreground, as JSON. */
@@ -476,12 +675,21 @@ class FakeAccountRelay : AccountRelay {
     var finishAnswer: String = OK
     var setupNextcloudAnswer: String = OK
     var signOutAnswer: String = OK
+    var mirrorStartAnswer: String = OK
+    var mirrorFinishAnswer: String = OK
+    var mirrorOffAnswer: String = OK
+    var mirrorStatusAnswer: String = error("usage", message = "no second cloud is set up")
+    var mirrorSyncAnswer: String = mirrorSyncJson(emptyList(), emptyList())
+    var onMirrorSync: (() -> Unit)? = null
 
     var lastNextcloudServer: String? = null
     var lastNextcloudUser: String? = null
     var lastNextcloudPassword: String? = null
 
     private var startedService: String = "dropbox"
+    private var startedMirrorService: String = "gdrive"
+    private var primaryService: String = "dropbox"
+    private var primaryAccount: String = ACCOUNT
 
     /**
      * Calls in order: status, start:<service>, finish, setupNextcloud, signOut, cancel,
@@ -533,6 +741,58 @@ class FakeAccountRelay : AccountRelay {
         return signOutAnswer
     }
 
+    override fun mirrorSignInStart(service: String, openPage: (String) -> Unit): String {
+        calls += "mirrorStart:$service"
+        startedMirrorService = service
+        if (mirrorStartAnswer == OK) {
+            openPage(if (service == "gdrive") GDRIVE_PAGE else PAGE)
+        }
+        return mirrorStartAnswer
+    }
+
+    override fun mirrorSignInFinish(): String {
+        calls += "mirrorFinish"
+        if (mirrorFinishAnswer == OK) {
+            val currentPrimary = SaveSyncAccount.parseStatus(status)
+            primaryService = currentPrimary?.service?.key ?: primaryService
+            primaryAccount = currentPrimary?.account ?: primaryAccount
+            val mirrorAccount = if (startedMirrorService == "gdrive") GDRIVE_ACCOUNT else ACCOUNT
+            status = signedInStatus(
+                primaryService,
+                primaryAccount,
+                mirrorService = startedMirrorService,
+                mirrorAccount = mirrorAccount
+            )
+        }
+        return mirrorFinishAnswer
+    }
+
+    override fun mirrorSignInCancel() {
+        calls += "mirrorCancel"
+    }
+
+    override fun mirrorOff(): String {
+        calls += "mirrorOff"
+        if (mirrorOffAnswer == OK) {
+            val currentPrimary = SaveSyncAccount.parseStatus(status)
+            if (currentPrimary != null) {
+                status = signedInStatus(currentPrimary.service.key, currentPrimary.account)
+            }
+        }
+        return mirrorOffAnswer
+    }
+
+    override fun mirrorStatus(): String {
+        calls += "mirrorStatus"
+        return mirrorStatusAnswer
+    }
+
+    override fun mirrorSync(): String {
+        calls += "mirrorSync"
+        onMirrorSync?.invoke()
+        return mirrorSyncAnswer
+    }
+
     override fun setForeground(active: Boolean) {
         calls += "foreground:$active"
     }
@@ -555,12 +815,42 @@ class FakeAccountRelay : AccountRelay {
         fun signedInStatus(
             service: String,
             account: String,
-            needsSignIn: Boolean = false
+            needsSignIn: Boolean = false,
+            mirrorService: String? = null,
+            mirrorAccount: String = ""
         ): String {
             val reauthPart = if (needsSignIn) ""","needs_sign_in":true""" else ""
+            val mirrorPart = if (mirrorService != null) {
+                """{"service":"$mirrorService","user":"$mirrorAccount","signed_in":true}"""
+            } else {
+                "null"
+            }
             return """{"ok":true,"command":"status","data":{""" +
                 """"configured":true,"service":"$service",""" +
-                """"account":"$account"$reauthPart,"mirror":null}}"""
+                """"account":"$account"$reauthPart,"mirror":$mirrorPart}}"""
+        }
+
+        fun mirrorStatusJson(
+            primary: String,
+            secondary: String,
+            games: List<Pair<String, String>>,
+            pending: List<String>,
+            secondaryUnreachable: Boolean = false
+        ): String {
+            val gamesJson = games.joinToString(",") { (game, verdict) ->
+                """{"game":"$game","verdict":"$verdict"}"""
+            }
+            val pendingJson = pending.joinToString(",") { """"$it"""" }
+            return """{"ok":true,"command":"mirror","data":{"primary":"$primary",""" +
+                """"secondary":"$secondary","games":[$gamesJson],"pending":[$pendingJson],""" +
+                """"secondary_unreachable":$secondaryUnreachable}}"""
+        }
+
+        fun mirrorSyncJson(synced: List<String>, pending: List<String>): String {
+            val syncedJson = synced.joinToString(",") { """"$it"""" }
+            val pendingJson = pending.joinToString(",") { """"$it"""" }
+            return """{"ok":true,"command":"mirror","data":{"synced":[$syncedJson],""" +
+                """"pending":[$pendingJson]}}"""
         }
 
         fun signedOutStatus(): String =

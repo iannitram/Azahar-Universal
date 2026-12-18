@@ -1813,7 +1813,7 @@ class SettingsFragmentPresenter(
         }
     }
 
-    /** The Save sync screen (#27, #28, #29): a sign-in is waiting for the browser or server. */
+    /** Save sync screen (#27, #28, #29, save-relay#732): sign-in waiting for browser/server. */
     private var saveSyncBusy = false
 
     /** Which service is currently signing in, so only its row shows the waiting message. */
@@ -1822,10 +1822,32 @@ class SettingsFragmentPresenter(
     /** The last sign-in or sign-out's plain-words note, shown until the next step. */
     private var saveSyncNote: String? = null
 
+    /** True while adding a second cloud through the browser. */
+    private var mirrorSignInBusy = false
+
+    /** True while removing a configured second cloud. */
+    private var mirrorRemoveBusy = false
+
+    /** True while `SaveRelay.mirrorSync()` is running off the main thread. */
+    private var mirrorSyncBusy = false
+
+    /** Latest plain-word status from `SaveRelay.mirrorStatus()`. */
+    private var mirrorStatusLine: String? = null
+
+    /** True while `mirrorStatus()` is being fetched off the main thread. */
+    private var mirrorStatusLoading = false
+
+    /** True once `mirrorStatus()` has been fetched for the current screen state. */
+    private var mirrorStatusLoaded = false
+
     private fun addSaveSyncSettings(sl: ArrayList<SettingsItem>) {
         setSectionTitle(R.string.save_sync)
         val account = SaveSyncScreen.account(settingsActivity) ?: return
-        val signedIn = account.current().signedIn
+        val screen = account.current()
+        val signedIn = screen.signedIn
+        val mirror = screen.mirror
+        val mirrorCandidate = account.mirrorCandidate(signedIn)
+        val anyAuthBusy = saveSyncBusy || mirrorSignInBusy || mirrorRemoveBusy
         val accountLine = when {
             signedIn == null -> settingsActivity.getString(R.string.save_sync_not_signed_in)
 
@@ -1861,7 +1883,7 @@ class SettingsFragmentPresenter(
                     false,
                     0,
                     {
-                        if (!saveSyncBusy &&
+                        if (!anyAuthBusy &&
                             account.canStartSignIn(signedIn, SyncService.DROPBOX)
                         ) {
                             startSaveSyncSignIn(account, SyncService.DROPBOX)
@@ -1877,7 +1899,7 @@ class SettingsFragmentPresenter(
                     false,
                     0,
                     {
-                        if (!saveSyncBusy &&
+                        if (!anyAuthBusy &&
                             account.canStartSignIn(signedIn, SyncService.GOOGLE_DRIVE)
                         ) {
                             startSaveSyncSignIn(account, SyncService.GOOGLE_DRIVE)
@@ -1893,7 +1915,7 @@ class SettingsFragmentPresenter(
                     false,
                     0,
                     {
-                        if (!saveSyncBusy &&
+                        if (!anyAuthBusy &&
                             account.canStartSignIn(signedIn, SyncService.NEXTCLOUD)
                         ) {
                             SaveSyncScreen.showNextcloudDialog(
@@ -1916,7 +1938,7 @@ class SettingsFragmentPresenter(
                         { account.cancelSignIn() }
                     )
                 )
-            } else if (!saveSyncBusy && signedIn != null) {
+            } else if (!anyAuthBusy && signedIn != null) {
                 add(
                     RunnableSetting(
                         R.string.save_sync_sign_out,
@@ -1926,6 +1948,121 @@ class SettingsFragmentPresenter(
                         { startSaveSyncSignOut(account) }
                     )
                 )
+            }
+            if (signedIn != null && (mirror != null || mirrorCandidate != null)) {
+                add(HeaderSetting(R.string.save_sync_second_cloud))
+                if (mirror == null && mirrorCandidate != null) {
+                    val addTitleRes = if (mirrorCandidate == SyncService.GOOGLE_DRIVE) {
+                        R.string.save_sync_add_google_drive
+                    } else {
+                        R.string.save_sync_add_dropbox
+                    }
+                    add(
+                        RunnableSetting(
+                            addTitleRes,
+                            0,
+                            false,
+                            0,
+                            {
+                                if (!anyAuthBusy) {
+                                    startMirrorSignIn(account, mirrorCandidate)
+                                }
+                            },
+                            {
+                                if (mirrorSignInBusy) {
+                                    settingsActivity.getString(R.string.save_sync_waiting)
+                                } else {
+                                    settingsActivity.getString(
+                                        R.string.save_sync_second_cloud_description
+                                    )
+                                }
+                            }
+                        )
+                    )
+                    if (mirrorSignInBusy) {
+                        add(
+                            RunnableSetting(
+                                R.string.save_sync_cancel_sign_in,
+                                0,
+                                false,
+                                0,
+                                { account.cancelMirrorSignIn() }
+                            )
+                        )
+                    }
+                } else if (mirror != null) {
+                    val fallbackLine = if (mirror.account.isEmpty()) {
+                        mirror.service.title
+                    } else {
+                        "${mirror.service.title} (${mirror.account})"
+                    }
+                    add(
+                        RunnableSetting(
+                            R.string.save_sync_second_cloud,
+                            0,
+                            false,
+                            0,
+                            {
+                                if (!anyAuthBusy &&
+                                    !mirrorSyncBusy &&
+                                    !account.mirrorSyncBusy &&
+                                    !mirrorStatusLoading
+                                ) {
+                                    refreshMirrorStatus(account)
+                                }
+                            },
+                            {
+                                when {
+                                    mirrorSyncBusy || account.mirrorSyncBusy ->
+                                        settingsActivity.getString(
+                                            R.string.save_sync_mirror_syncing
+                                        )
+
+                                    mirrorStatusLoading ->
+                                        settingsActivity.getString(
+                                            R.string.save_sync_mirror_checking
+                                        )
+
+                                    else -> mirrorStatusLine ?: fallbackLine
+                                }
+                            }
+                        )
+                    )
+                    add(
+                        RunnableSetting(
+                            R.string.save_sync_mirror_sync_now,
+                            0,
+                            false,
+                            0,
+                            {
+                                if (!anyAuthBusy && !mirrorSyncBusy && !account.mirrorSyncBusy) {
+                                    startMirrorSync(account)
+                                }
+                            },
+                            {
+                                val res = if (mirrorSyncBusy || account.mirrorSyncBusy) {
+                                    R.string.save_sync_mirror_syncing
+                                } else {
+                                    R.string.save_sync_mirror_sync_now_description
+                                }
+                                settingsActivity.getString(res)
+                            }
+                        )
+                    )
+                    add(
+                        RunnableSetting(
+                            R.string.save_sync_mirror_remove,
+                            R.string.save_sync_mirror_remove_description,
+                            false,
+                            0,
+                            {
+                                if (!anyAuthBusy && !mirrorSyncBusy && !account.mirrorSyncBusy) {
+                                    startMirrorRemove(account)
+                                }
+                            }
+                        )
+                    )
+                }
             }
             saveSyncNote?.let { note ->
                 add(
@@ -1940,11 +2077,16 @@ class SettingsFragmentPresenter(
                 )
             }
         }
-        if (!saveSyncBusy && settingsActivity.consumeSaveSyncAutoSignIn()) {
+        if (signedIn != null && mirror != null && !mirrorStatusLoaded && !mirrorStatusLoading) {
+            refreshMirrorStatus(account)
+        }
+        if (!anyAuthBusy && settingsActivity.consumeSaveSyncAutoSignIn()) {
             when (val service = account.signInAgainService(signedIn)) {
                 SyncService.DROPBOX, SyncService.GOOGLE_DRIVE -> {
                     settingsActivity.window?.decorView?.post {
                         if (!saveSyncBusy &&
+                            !mirrorSignInBusy &&
+                            !mirrorRemoveBusy &&
                             !settingsActivity.isFinishing &&
                             !settingsActivity.isDestroyed
                         ) {
@@ -1956,6 +2098,8 @@ class SettingsFragmentPresenter(
                 SyncService.NEXTCLOUD -> {
                     settingsActivity.window?.decorView?.post {
                         if (!saveSyncBusy &&
+                            !mirrorSignInBusy &&
+                            !mirrorRemoveBusy &&
                             !settingsActivity.isFinishing &&
                             !settingsActivity.isDestroyed
                         ) {
@@ -1983,7 +2127,9 @@ class SettingsFragmentPresenter(
             {
                 account.signIn(service) { url ->
                     settingsActivity.runOnUiThread {
-                        SaveSyncScreen.openPage(settingsActivity, url)
+                        if (!settingsActivity.isFinishing && !settingsActivity.isDestroyed) {
+                            SaveSyncScreen.openPage(settingsActivity, url)
+                        }
                     }
                 }
             }
@@ -1991,6 +2137,7 @@ class SettingsFragmentPresenter(
             saveSyncBusy = false
             saveSyncBusyService = null
             saveSyncNote = screen.note
+            mirrorStatusLoaded = false
             loadSettingsList()
         }
     }
@@ -2012,6 +2159,8 @@ class SettingsFragmentPresenter(
             saveSyncBusy = false
             saveSyncBusyService = null
             saveSyncNote = screen.note
+            mirrorStatusLine = null
+            mirrorStatusLoaded = false
             loadSettingsList()
         }
     }
@@ -2020,6 +2169,73 @@ class SettingsFragmentPresenter(
         saveSyncNote = null
         SaveSyncScreen.run(settingsActivity, { account.signOut() }) { screen ->
             saveSyncNote = screen.note
+            mirrorStatusLine = null
+            mirrorStatusLoaded = false
+            mirrorStatusLoading = false
+            loadSettingsList()
+        }
+    }
+
+    private fun startMirrorSignIn(account: SaveSyncAccount, service: SyncService) {
+        mirrorSignInBusy = true
+        saveSyncNote = null
+        loadSettingsList()
+        SaveSyncScreen.run(
+            settingsActivity,
+            {
+                account.signInMirror(service) { url ->
+                    settingsActivity.runOnUiThread {
+                        if (!settingsActivity.isFinishing && !settingsActivity.isDestroyed) {
+                            SaveSyncScreen.openPage(settingsActivity, url)
+                        }
+                    }
+                }
+            }
+        ) { screen ->
+            mirrorSignInBusy = false
+            saveSyncNote = screen.note
+            mirrorStatusLine = null
+            mirrorStatusLoaded = false
+            loadSettingsList()
+        }
+    }
+
+    private fun startMirrorRemove(account: SaveSyncAccount) {
+        mirrorRemoveBusy = true
+        saveSyncNote = null
+        loadSettingsList()
+        SaveSyncScreen.run(settingsActivity, { account.removeMirror() }) { screen ->
+            mirrorRemoveBusy = false
+            saveSyncNote = screen.note
+            mirrorStatusLine = null
+            mirrorStatusLoaded = false
+            mirrorStatusLoading = false
+            loadSettingsList()
+        }
+    }
+
+    private fun refreshMirrorStatus(account: SaveSyncAccount) {
+        if (mirrorStatusLoading) return
+        mirrorStatusLoading = true
+        SaveSyncScreen.run(settingsActivity, { account.mirrorStatus() }) { status ->
+            mirrorStatusLoading = false
+            mirrorStatusLoaded = true
+            mirrorStatusLine = SaveSyncAccount.Words.mirrorStatusLine(status)
+            loadSettingsList()
+        }
+    }
+
+    private fun startMirrorSync(account: SaveSyncAccount) {
+        if (mirrorSyncBusy || account.mirrorSyncBusy) return
+        mirrorSyncBusy = true
+        saveSyncNote = null
+        loadSettingsList()
+        SaveSyncScreen.run(settingsActivity, { account.syncMirror() }) { outcome ->
+            mirrorSyncBusy = false
+            if (outcome.started) {
+                saveSyncNote = outcome.note
+                mirrorStatusLoaded = false
+            }
             loadSettingsList()
         }
     }

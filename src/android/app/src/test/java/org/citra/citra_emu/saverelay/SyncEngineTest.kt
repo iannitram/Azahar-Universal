@@ -1381,4 +1381,86 @@ class SyncEngineTest {
         assertEquals(listOf(extId), SaveMap.pendingIds(fs, id))
         assertFalse(File(user, "$ext/user/a.dat").exists())
     }
+
+    @Test
+    fun mirrorPendingTrueAfterPushEmitsShortPlainWordNotice() {
+        consoleHasPushed()
+        bootedOnce()
+        engine.launch(title, FakePrompter())
+        put("$save/main", "played with mirror behind".toByteArray())
+
+        val mirrorPendingRelay = object : RelayClient by relay {
+            override fun push(manifestJson: String, savesDir: String, resolve: String?): String =
+                """{"ok":true,"command":"push","data":{"action":"pushed",""" +
+                    """"mirror":{"served_by":"primary","verdict":"fast_forward","pending":true}}}"""
+
+            override fun checkpoint(
+                manifestJson: String,
+                savesDir: String,
+                resolve: String?
+            ): String =
+                """{"ok":true,"command":"checkpoint","data":{"action":"pushed",""" +
+                    """"mirror":{"served_by":"primary","verdict":"fast_forward","pending":true}}}"""
+        }
+        val mirrorEngine = SyncEngine(mirrorPendingRelay, fs, work)
+
+        val quitUi = FakePrompter()
+        val quitResult = mirrorEngine.quit(title, quitUi)
+        assertTrue(quitResult.done)
+        assertTrue(quitResult.mirrorPending)
+        assertEquals(Words.mirrorPending(title.name), quitResult.notice)
+        assertEquals(listOf(Words.mirrorPending(title.name)), quitUi.notices)
+
+        val checkpointUi = FakePrompter()
+        val cpResult = mirrorEngine.checkpoint(title, ui = checkpointUi)
+        assertTrue(cpResult.done)
+        assertTrue(cpResult.mirrorPending)
+        assertEquals(Words.mirrorPending(title.name), cpResult.notice)
+        assertEquals(listOf(Words.mirrorPending(title.name)), checkpointUi.notices)
+    }
+
+    @Test
+    fun mirrorPendingFalseOrAbsentEmitsNoMirrorNotice() {
+        consoleHasPushed()
+        bootedOnce()
+        engine.launch(title, FakePrompter())
+        put("$save/main", "played with mirror in sync".toByteArray())
+
+        val inSyncRelay = object : RelayClient by relay {
+            override fun push(manifestJson: String, savesDir: String, resolve: String?): String =
+                """{"ok":true,"command":"push","data":{"action":"pushed",""" +
+                    """"mirror":{"served_by":"primary","verdict":"in_sync","pending":false}}}"""
+        }
+        val inSyncUi = FakePrompter()
+        val inSyncResult = SyncEngine(inSyncRelay, fs, work).quit(title, inSyncUi)
+        assertTrue(inSyncResult.done)
+        assertFalse(inSyncResult.mirrorPending)
+        assertNull(inSyncResult.notice)
+        assertTrue(inSyncUi.notices.isEmpty())
+
+        val singleCloudUi = FakePrompter()
+        val singleCloudResult = engine.quit(title, singleCloudUi)
+        assertTrue(singleCloudResult.done)
+        assertFalse(singleCloudResult.mirrorPending)
+        assertNull(singleCloudResult.notice)
+        assertTrue(singleCloudUi.notices.isEmpty())
+
+        assertTrue(
+            RelayAnswer.parse(
+                """{"ok":true,"command":"push","data":{"action":"pushed",""" +
+                    """"mirror":{"pending":true}}}"""
+            ).mirrorPending
+        )
+        assertFalse(
+            RelayAnswer.parse(
+                """{"ok":true,"command":"push","data":{"action":"pushed",""" +
+                    """"mirror":{"pending":false}}}"""
+            ).mirrorPending
+        )
+        assertFalse(
+            RelayAnswer.parse(
+                """{"ok":true,"command":"push","data":{"action":"pushed"}}"""
+            ).mirrorPending
+        )
+    }
 }

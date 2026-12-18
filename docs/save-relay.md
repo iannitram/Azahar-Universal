@@ -43,6 +43,33 @@ The smoke test (`src/android/app/src/androidTest/saveRelay/`, compiled only when
 ./gradlew connectedVanillaDebugAndroidTest
 ```
 
+## Android SDK 37.0 local workaround
+
+Upstream's `src/android/app/build.gradle.kts` sets `compileSdkVersion = "android-37"`. That line is upstream-owned and must not be changed in this fork. Newer Android SDK repositories ship the platform as `platforms;android-37.0`, so a fresh local SDK fails Gradle sync with:
+
+```text
+> Failed to find target with hash string 'android-37' in: <sdk>
+```
+
+(AGP 8.13.2 also warns that compile SDK 37.0 is newer than tested; that warning is not an error.)
+
+To build or run JVM unit tests locally without editing Gradle files:
+
+1. Install the SDK packages (the NDK is pinned by `ndkVersion`; Gradle fetches `build-tools;35.0.0` once SDK licences are accepted):
+
+   ```sh
+   sdkmanager "platforms;android-37.0" "build-tools;36.0.0" "ndk;27.3.13750724"
+   ```
+
+2. Copy `<sdk>/platforms/android-37.0` to `<sdk>/platforms/android-37`, and in the copy's `source.properties` change `AndroidVersion.ApiLevel=37.0` to `AndroidVersion.ApiLevel=37`.
+3. Run JVM unit tests with the flavour in the task name, setting `ANDROID_HOME` / `ANDROID_SDK_ROOT` and keeping `GRADLE_USER_HOME` off a small system drive:
+
+   ```sh
+   ./gradlew :app:testVanillaDebugUnitTest --tests "*SyncEngineTest*"
+   ```
+
+This is a local SDK step only and goes away when upstream moves `compileSdk` in `src/android/app/build.gradle.kts` to the new package name. When that lands, check that the upstream build file references the new platform package and remove the local `<sdk>/platforms/android-37` copy to confirm a clean build.
+
 ## Bump the pinned version
 
 save-relay's release asset (#375; its `docs/android.md`, "The release asset") is `save-relay-<version>-aarch64-linux-android.aar`: `AndroidManifest.xml` (package `org.saverelay`, minSdk 29, `INTERNET`), `classes.jar` (the wrapper, without the Kotlin standard library, which the app has), `jni/arm64-v8a/libsave_relay.so` (the JNI glue already linked in), an empty `R.txt`, `LICENSE`, `NOTICE` and `sources/`. v1.0.0-rc.4 has none; the first release with it is the first one to pin.

@@ -44,6 +44,7 @@ import org.citra.citra_emu.features.settings.model.view.SubmenuSetting
 import org.citra.citra_emu.features.settings.model.view.SwitchSetting
 import org.citra.citra_emu.features.settings.utils.SettingsFile
 import org.citra.citra_emu.fragments.ResetSettingsDialogFragment
+import org.citra.citra_emu.saverelay.GameLibraryDialog
 import org.citra.citra_emu.saverelay.SaveSync
 import org.citra.citra_emu.saverelay.SaveSyncAccount
 import org.citra.citra_emu.saverelay.SaveSyncScreen
@@ -1840,14 +1841,35 @@ class SettingsFragmentPresenter(
     /** True once `mirrorStatus()` has been fetched for the current screen state. */
     private var mirrorStatusLoaded = false
 
+    /** True while primary sign-out is running off the main thread. */
+    private var signOutBusy = false
+
+    /** Generation counter to ignore stale in-flight `mirrorStatus()` callbacks. */
+    private var mirrorStatusGen = 0
+
+    private fun isAnySaveSyncBusy(account: SaveSyncAccount): Boolean =
+        saveSyncBusy || signOutBusy || mirrorSignInBusy || mirrorRemoveBusy ||
+            mirrorSyncBusy || account.mirrorSyncBusy
+
     private fun addSaveSyncSettings(sl: ArrayList<SettingsItem>) {
         setSectionTitle(R.string.save_sync)
-        val account = SaveSyncScreen.account(settingsActivity) ?: return
+        val account = SaveSyncScreen.account(settingsActivity)
+        if (account == null) {
+            sl.add(
+                RunnableSetting(
+                    R.string.save_sync,
+                    R.string.save_sync_unavailable,
+                    false,
+                    0,
+                    {}
+                )
+            )
+            return
+        }
         val screen = account.current()
         val signedIn = screen.signedIn
         val mirror = screen.mirror
         val mirrorCandidate = account.mirrorCandidate(signedIn)
-        val anyAuthBusy = saveSyncBusy || mirrorSignInBusy || mirrorRemoveBusy
         val accountLine = when {
             signedIn == null -> settingsActivity.getString(R.string.save_sync_not_signed_in)
 
@@ -1861,6 +1883,7 @@ class SettingsFragmentPresenter(
 
             else -> settingsActivity.getString(R.string.save_sync_signed_in_as, signedIn.account)
         }
+        val appContext = CitraApplication.appContext
         fun serviceLine(service: SyncService): String = when {
             saveSyncBusy && saveSyncBusyService == service -> {
                 val waitingRes = if (service == SyncService.NEXTCLOUD) {
@@ -1868,12 +1891,12 @@ class SettingsFragmentPresenter(
                 } else {
                     R.string.save_sync_waiting
                 }
-                settingsActivity.getString(waitingRes)
+                appContext.getString(waitingRes)
             }
 
             signedIn?.service == service -> accountLine
 
-            else -> settingsActivity.getString(R.string.save_sync_not_signed_in)
+            else -> appContext.getString(R.string.save_sync_not_signed_in)
         }
         sl.apply {
             add(
@@ -1883,7 +1906,7 @@ class SettingsFragmentPresenter(
                     false,
                     0,
                     {
-                        if (!anyAuthBusy &&
+                        if (!isAnySaveSyncBusy(account) &&
                             account.canStartSignIn(signedIn, SyncService.DROPBOX)
                         ) {
                             startSaveSyncSignIn(account, SyncService.DROPBOX)
@@ -1899,7 +1922,7 @@ class SettingsFragmentPresenter(
                     false,
                     0,
                     {
-                        if (!anyAuthBusy &&
+                        if (!isAnySaveSyncBusy(account) &&
                             account.canStartSignIn(signedIn, SyncService.GOOGLE_DRIVE)
                         ) {
                             startSaveSyncSignIn(account, SyncService.GOOGLE_DRIVE)
@@ -1915,12 +1938,15 @@ class SettingsFragmentPresenter(
                     false,
                     0,
                     {
-                        if (!anyAuthBusy &&
+                        if (!isAnySaveSyncBusy(account) &&
                             account.canStartSignIn(signedIn, SyncService.NEXTCLOUD)
                         ) {
+                            val activity = fragmentView.activityView as? SettingsActivity
+                                ?: return@RunnableSetting
                             SaveSyncScreen.showNextcloudDialog(
-                                settingsActivity
+                                activity
                             ) { server, user, password ->
+                                if (fragmentView.activityView == null) return@showNextcloudDialog
                                 startNextcloudSignIn(account, server, user, password)
                             }
                         }
@@ -1938,7 +1964,7 @@ class SettingsFragmentPresenter(
                         { account.cancelSignIn() }
                     )
                 )
-            } else if (!anyAuthBusy && signedIn != null) {
+            } else if (!isAnySaveSyncBusy(account) && signedIn != null) {
                 add(
                     RunnableSetting(
                         R.string.save_sync_sign_out,
@@ -1964,15 +1990,15 @@ class SettingsFragmentPresenter(
                             false,
                             0,
                             {
-                                if (!anyAuthBusy) {
+                                if (!isAnySaveSyncBusy(account)) {
                                     startMirrorSignIn(account, mirrorCandidate)
                                 }
                             },
                             {
                                 if (mirrorSignInBusy) {
-                                    settingsActivity.getString(R.string.save_sync_waiting)
+                                    appContext.getString(R.string.save_sync_waiting)
                                 } else {
-                                    settingsActivity.getString(
+                                    appContext.getString(
                                         R.string.save_sync_second_cloud_description
                                     )
                                 }
@@ -1991,10 +2017,10 @@ class SettingsFragmentPresenter(
                         )
                     }
                 } else if (mirror != null) {
-                    val fallbackLine = if (mirror.account.isEmpty()) {
-                        mirror.service.title
-                    } else {
-                        "${mirror.service.title} (${mirror.account})"
+                    val fallbackLine = when {
+                        !mirror.signedIn -> SaveSyncAccount.Words.MIRROR_REAUTH_NEEDED
+                        mirror.account.isEmpty() -> mirror.service.title
+                        else -> "${mirror.service.title} (${mirror.account})"
                     }
                     add(
                         RunnableSetting(
@@ -2003,52 +2029,79 @@ class SettingsFragmentPresenter(
                             false,
                             0,
                             {
-                                if (!anyAuthBusy &&
-                                    !mirrorSyncBusy &&
-                                    !account.mirrorSyncBusy &&
-                                    !mirrorStatusLoading
-                                ) {
+                                if (!isAnySaveSyncBusy(account) && !mirrorStatusLoading) {
                                     refreshMirrorStatus(account)
                                 }
                             },
                             {
                                 when {
                                     mirrorSyncBusy || account.mirrorSyncBusy ->
-                                        settingsActivity.getString(
-                                            R.string.save_sync_mirror_syncing
-                                        )
+                                        appContext.getString(R.string.save_sync_mirror_syncing)
 
                                     mirrorStatusLoading ->
-                                        settingsActivity.getString(
-                                            R.string.save_sync_mirror_checking
-                                        )
+                                        appContext.getString(R.string.save_sync_mirror_checking)
 
                                     else -> mirrorStatusLine ?: fallbackLine
                                 }
                             }
                         )
                     )
-                    add(
-                        RunnableSetting(
-                            R.string.save_sync_mirror_sync_now,
-                            0,
-                            false,
-                            0,
-                            {
-                                if (!anyAuthBusy && !mirrorSyncBusy && !account.mirrorSyncBusy) {
-                                    startMirrorSync(account)
+                    if (!mirror.signedIn || mirrorSignInBusy) {
+                        add(
+                            RunnableSetting(
+                                R.string.save_sync_sign_in_again,
+                                0,
+                                false,
+                                0,
+                                {
+                                    if (!isAnySaveSyncBusy(account)) {
+                                        startMirrorSignIn(account, mirror.service)
+                                    }
+                                },
+                                {
+                                    if (mirrorSignInBusy) {
+                                        appContext.getString(R.string.save_sync_waiting)
+                                    } else {
+                                        SaveSyncAccount.Words.MIRROR_REAUTH_NEEDED
+                                    }
                                 }
-                            },
-                            {
-                                val res = if (mirrorSyncBusy || account.mirrorSyncBusy) {
-                                    R.string.save_sync_mirror_syncing
-                                } else {
-                                    R.string.save_sync_mirror_sync_now_description
-                                }
-                                settingsActivity.getString(res)
-                            }
+                            )
                         )
-                    )
+                        if (mirrorSignInBusy) {
+                            add(
+                                RunnableSetting(
+                                    R.string.save_sync_cancel_sign_in,
+                                    0,
+                                    false,
+                                    0,
+                                    { account.cancelMirrorSignIn() }
+                                )
+                            )
+                        }
+                    }
+                    if (mirror.signedIn) {
+                        add(
+                            RunnableSetting(
+                                R.string.save_sync_mirror_sync_now,
+                                0,
+                                false,
+                                0,
+                                {
+                                    if (!isAnySaveSyncBusy(account)) {
+                                        startMirrorSync(account)
+                                    }
+                                },
+                                {
+                                    val res = if (mirrorSyncBusy || account.mirrorSyncBusy) {
+                                        R.string.save_sync_mirror_syncing
+                                    } else {
+                                        R.string.save_sync_mirror_sync_now_description
+                                    }
+                                    appContext.getString(res)
+                                }
+                            )
+                        )
+                    }
                     add(
                         RunnableSetting(
                             R.string.save_sync_mirror_remove,
@@ -2056,13 +2109,31 @@ class SettingsFragmentPresenter(
                             false,
                             0,
                             {
-                                if (!anyAuthBusy && !mirrorSyncBusy && !account.mirrorSyncBusy) {
+                                if (!isAnySaveSyncBusy(account)) {
                                     startMirrorRemove(account)
                                 }
                             }
                         )
                     )
                 }
+            }
+            if (signedIn != null) {
+                add(HeaderSetting(R.string.game_library_title))
+                add(
+                    RunnableSetting(
+                        R.string.game_library_title,
+                        R.string.game_library_description,
+                        false,
+                        0,
+                        {
+                            if (!isAnySaveSyncBusy(account)) {
+                                val activity = fragmentView.activityView as? SettingsActivity
+                                    ?: return@RunnableSetting
+                                GameLibraryDialog.show(activity)
+                            }
+                        }
+                    )
+                )
             }
             saveSyncNote?.let { note ->
                 add(
@@ -2077,18 +2148,20 @@ class SettingsFragmentPresenter(
                 )
             }
         }
-        if (signedIn != null && mirror != null && !mirrorStatusLoaded && !mirrorStatusLoading) {
-            refreshMirrorStatus(account)
+        if (signedIn != null && mirror != null && mirror.signedIn &&
+            !isAnySaveSyncBusy(account) && !mirrorStatusLoaded && !mirrorStatusLoading
+        ) {
+            refreshMirrorStatus(account, refreshUi = false)
         }
-        if (!anyAuthBusy && settingsActivity.consumeSaveSyncAutoSignIn()) {
+        if (!isAnySaveSyncBusy(account) && settingsActivity.consumeSaveSyncAutoSignIn()) {
             when (val service = account.signInAgainService(signedIn)) {
                 SyncService.DROPBOX, SyncService.GOOGLE_DRIVE -> {
                     settingsActivity.window?.decorView?.post {
-                        if (!saveSyncBusy &&
-                            !mirrorSignInBusy &&
-                            !mirrorRemoveBusy &&
-                            !settingsActivity.isFinishing &&
-                            !settingsActivity.isDestroyed
+                        val activity = fragmentView.activityView as? SettingsActivity
+                            ?: return@post
+                        if (!isAnySaveSyncBusy(account) &&
+                            !activity.isFinishing &&
+                            !activity.isDestroyed
                         ) {
                             startSaveSyncSignIn(account, service)
                         }
@@ -2097,15 +2170,16 @@ class SettingsFragmentPresenter(
 
                 SyncService.NEXTCLOUD -> {
                     settingsActivity.window?.decorView?.post {
-                        if (!saveSyncBusy &&
-                            !mirrorSignInBusy &&
-                            !mirrorRemoveBusy &&
-                            !settingsActivity.isFinishing &&
-                            !settingsActivity.isDestroyed
+                        val activity = fragmentView.activityView as? SettingsActivity
+                            ?: return@post
+                        if (!isAnySaveSyncBusy(account) &&
+                            !activity.isFinishing &&
+                            !activity.isDestroyed
                         ) {
                             SaveSyncScreen.showNextcloudDialog(
-                                settingsActivity
+                                activity
                             ) { server, user, password ->
+                                if (fragmentView.activityView == null) return@showNextcloudDialog
                                 startNextcloudSignIn(account, server, user, password)
                             }
                         }
@@ -2118,17 +2192,21 @@ class SettingsFragmentPresenter(
     }
 
     private fun startSaveSyncSignIn(account: SaveSyncAccount, service: SyncService) {
+        if (isAnySaveSyncBusy(account)) return
+        val activity = fragmentView.activityView as? SettingsActivity ?: return
         saveSyncBusy = true
         saveSyncBusyService = service
         saveSyncNote = null
+        mirrorStatusGen++
+        mirrorStatusLoading = false
         loadSettingsList()
         SaveSyncScreen.run(
-            settingsActivity,
+            activity,
             {
                 account.signIn(service) { url ->
-                    settingsActivity.runOnUiThread {
-                        if (!settingsActivity.isFinishing && !settingsActivity.isDestroyed) {
-                            SaveSyncScreen.openPage(settingsActivity, url)
+                    activity.runOnUiThread {
+                        if (!activity.isFinishing && !activity.isDestroyed) {
+                            SaveSyncScreen.openPage(activity, url)
                         }
                     }
                 }
@@ -2137,8 +2215,9 @@ class SettingsFragmentPresenter(
             saveSyncBusy = false
             saveSyncBusyService = null
             saveSyncNote = screen.note
+            mirrorStatusLine = null
             mirrorStatusLoaded = false
-            loadSettingsList()
+            if (fragmentView.activityView != null) loadSettingsList()
         }
     }
 
@@ -2148,12 +2227,16 @@ class SettingsFragmentPresenter(
         user: String,
         password: String
     ) {
+        if (isAnySaveSyncBusy(account)) return
+        val activity = fragmentView.activityView as? SettingsActivity ?: return
         saveSyncBusy = true
         saveSyncBusyService = SyncService.NEXTCLOUD
         saveSyncNote = null
+        mirrorStatusGen++
+        mirrorStatusLoading = false
         loadSettingsList()
         SaveSyncScreen.run(
-            settingsActivity,
+            activity,
             { account.signInNextcloud(server, user, password) }
         ) { screen ->
             saveSyncBusy = false
@@ -2161,32 +2244,42 @@ class SettingsFragmentPresenter(
             saveSyncNote = screen.note
             mirrorStatusLine = null
             mirrorStatusLoaded = false
-            loadSettingsList()
+            if (fragmentView.activityView != null) loadSettingsList()
         }
     }
 
     private fun startSaveSyncSignOut(account: SaveSyncAccount) {
+        if (isAnySaveSyncBusy(account)) return
+        val activity = fragmentView.activityView as? SettingsActivity ?: return
+        signOutBusy = true
         saveSyncNote = null
-        SaveSyncScreen.run(settingsActivity, { account.signOut() }) { screen ->
+        mirrorStatusGen++
+        mirrorStatusLoading = false
+        loadSettingsList()
+        SaveSyncScreen.run(activity, { account.signOut() }) { screen ->
+            signOutBusy = false
             saveSyncNote = screen.note
             mirrorStatusLine = null
             mirrorStatusLoaded = false
-            mirrorStatusLoading = false
-            loadSettingsList()
+            if (fragmentView.activityView != null) loadSettingsList()
         }
     }
 
     private fun startMirrorSignIn(account: SaveSyncAccount, service: SyncService) {
+        if (isAnySaveSyncBusy(account)) return
+        val activity = fragmentView.activityView as? SettingsActivity ?: return
         mirrorSignInBusy = true
         saveSyncNote = null
+        mirrorStatusGen++
+        mirrorStatusLoading = false
         loadSettingsList()
         SaveSyncScreen.run(
-            settingsActivity,
+            activity,
             {
                 account.signInMirror(service) { url ->
-                    settingsActivity.runOnUiThread {
-                        if (!settingsActivity.isFinishing && !settingsActivity.isDestroyed) {
-                            SaveSyncScreen.openPage(settingsActivity, url)
+                    activity.runOnUiThread {
+                        if (!activity.isFinishing && !activity.isDestroyed) {
+                            SaveSyncScreen.openPage(activity, url)
                         }
                     }
                 }
@@ -2196,47 +2289,58 @@ class SettingsFragmentPresenter(
             saveSyncNote = screen.note
             mirrorStatusLine = null
             mirrorStatusLoaded = false
-            loadSettingsList()
+            if (fragmentView.activityView != null) loadSettingsList()
         }
     }
 
     private fun startMirrorRemove(account: SaveSyncAccount) {
+        if (isAnySaveSyncBusy(account)) return
+        val activity = fragmentView.activityView as? SettingsActivity ?: return
         mirrorRemoveBusy = true
         saveSyncNote = null
+        mirrorStatusGen++
+        mirrorStatusLoading = false
         loadSettingsList()
-        SaveSyncScreen.run(settingsActivity, { account.removeMirror() }) { screen ->
+        SaveSyncScreen.run(activity, { account.removeMirror() }) { screen ->
             mirrorRemoveBusy = false
             saveSyncNote = screen.note
             mirrorStatusLine = null
             mirrorStatusLoaded = false
-            mirrorStatusLoading = false
-            loadSettingsList()
+            if (fragmentView.activityView != null) loadSettingsList()
         }
     }
 
-    private fun refreshMirrorStatus(account: SaveSyncAccount) {
-        if (mirrorStatusLoading) return
+    private fun refreshMirrorStatus(account: SaveSyncAccount, refreshUi: Boolean = true) {
+        if (mirrorStatusLoading || isAnySaveSyncBusy(account)) return
+        val activity = fragmentView.activityView as? SettingsActivity ?: return
+        val gen = ++mirrorStatusGen
         mirrorStatusLoading = true
-        SaveSyncScreen.run(settingsActivity, { account.mirrorStatus() }) { status ->
+        if (refreshUi) loadSettingsList()
+        SaveSyncScreen.run(activity, { account.mirrorStatus() }) { status ->
+            if (gen != mirrorStatusGen) return@run
             mirrorStatusLoading = false
             mirrorStatusLoaded = true
             mirrorStatusLine = SaveSyncAccount.Words.mirrorStatusLine(status)
-            loadSettingsList()
+            if (fragmentView.activityView != null) loadSettingsList()
         }
     }
 
     private fun startMirrorSync(account: SaveSyncAccount) {
-        if (mirrorSyncBusy || account.mirrorSyncBusy) return
+        if (isAnySaveSyncBusy(account)) return
+        val activity = fragmentView.activityView as? SettingsActivity ?: return
         mirrorSyncBusy = true
         saveSyncNote = null
+        mirrorStatusGen++
+        mirrorStatusLoading = false
         loadSettingsList()
-        SaveSyncScreen.run(settingsActivity, { account.syncMirror() }) { outcome ->
+        SaveSyncScreen.run(activity, { account.syncMirror() }) { outcome ->
             mirrorSyncBusy = false
             if (outcome.started) {
                 saveSyncNote = outcome.note
+                mirrorStatusLine = null
                 mirrorStatusLoaded = false
             }
-            loadSettingsList()
+            if (fragmentView.activityView != null) loadSettingsList()
         }
     }
 

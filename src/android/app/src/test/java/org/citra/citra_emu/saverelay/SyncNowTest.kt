@@ -345,6 +345,22 @@ class SyncNowTest {
                 conflicts = ConflictRule.NEWEST_WINS
             )
             val coordinator = SyncCoordinator(worker = worker)
+            coordinator.attach(
+                object : SyncHost {
+                    override val isAlive: Boolean = true
+                    override val isChangingConfigurations: Boolean = false
+                    override fun runOnUi(block: () -> Unit) = block()
+                    override fun showProgress(text: String) {}
+                    override fun showNotice(text: String) {}
+                    override fun showPrompt(
+                        message: String,
+                        options: List<String>,
+                        onSelect: (Int) -> Unit,
+                        onDismiss: () -> Unit
+                    ): PromptDialogHandle? = null
+                    override fun closeEmulation() {}
+                }
+            )
             assertFalse(coordinator.hasActiveSession())
 
             val session = coordinator.open { SessionSetup(title, engine) }

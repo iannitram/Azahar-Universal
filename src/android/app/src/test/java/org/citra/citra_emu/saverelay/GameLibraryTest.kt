@@ -21,9 +21,8 @@ class GameLibraryTest {
     @get:Rule
     val tempFolder = TemporaryFolder()
 
-    private class FakeGameLibraryClient(
-        override val isAvailable: Boolean = true
-    ) : GameLibraryClient {
+    private class FakeGameLibraryClient(override val isAvailable: Boolean = true) :
+        GameLibraryClient {
         val planResponses = mutableMapOf<String, String>()
         val installedResponses = mutableMapOf<String, String>()
         var downloadHandler: ((String, String, String) -> String)? = null
@@ -562,21 +561,13 @@ class GameLibraryTest {
             """{"ok":true,"command":"game-files-installed","data":{""" +
                 """"app_id":"$appId","ready":$ready,"busy":false,"verified":false}}"""
 
-        fun downloadCompleteEnvelope(
-            appId: String,
-            filesTotal: Long,
-            bytesTotal: Long
-        ): String =
+        fun downloadCompleteEnvelope(appId: String, filesTotal: Long, bytesTotal: Long): String =
             """{"ok":true,"command":"game-files-download","data":{""" +
                 """"app_id":"$appId","state":"complete",""" +
                 """"files_done":$filesTotal,"files_total":$filesTotal,""" +
                 """"bytes_done":$bytesTotal,"bytes_total":$bytesTotal,"current":null}}"""
 
-        fun downloadCancelledEnvelope(
-            appId: String,
-            bytesDone: Long,
-            bytesTotal: Long
-        ): String =
+        fun downloadCancelledEnvelope(appId: String, bytesDone: Long, bytesTotal: Long): String =
             """{"ok":true,"command":"game-files-download","data":{""" +
                 """"app_id":"$appId","state":"cancelled",""" +
                 """"files_done":0,"files_total":2,""" +

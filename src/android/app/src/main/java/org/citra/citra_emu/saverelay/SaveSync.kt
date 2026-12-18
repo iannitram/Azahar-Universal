@@ -107,10 +107,9 @@ object SaveSync {
     /** True when save-relay has been set up on this device (a service signed in, #5). */
     fun isSignedIn(context: Context): Boolean = isLinked && paths(context).configFile.isFile
 
-    private fun prefStore(context: Context): SyncPreferenceStore =
-        SharedPreferencesSyncStore(
-            context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        )
+    private fun prefStore(context: Context): SyncPreferenceStore = SharedPreferencesSyncStore(
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    )
 
     /** Per-game sync opt-out preferences (#17), stored in the app's private SharedPreferences. */
     fun titlePrefs(context: Context): TitleSyncPrefs = TitleSyncPrefs(prefStore(context))
@@ -156,9 +155,9 @@ object SaveSync {
                     .getConstructor(Context::class.java)
                     .newInstance(context.applicationContext) as AccountRelay
                 ).also {
-                    account = it
-                    it.setForeground(accountIsForeground)
-                }
+                account = it
+                it.setForeground(accountIsForeground)
+            }
         } catch (e: Throwable) {
             log("save-relay sign-in not available: ${e.javaClass.simpleName}")
             null
@@ -554,9 +553,8 @@ private class BackupPrompter(private val show: (String) -> Unit) : SyncPrompter 
         ConflictChoice.CANCEL
 }
 
-private class SharedPreferencesSyncStore(
-    private val prefs: SharedPreferences
-) : SyncPreferenceStore {
+private class SharedPreferencesSyncStore(private val prefs: SharedPreferences) :
+    SyncPreferenceStore {
     override fun getBoolean(key: String, defaultValue: Boolean): Boolean =
         prefs.getBoolean(key, defaultValue)
 

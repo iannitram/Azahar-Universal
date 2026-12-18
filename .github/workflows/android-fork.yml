@@ -44,8 +44,9 @@ jobs:
             ~/.gradle/caches
             ~/.gradle/wrapper
             ${{ env.CCACHE_DIR }}
-          key: fork-android-${{ github.sha }}
+          key: fork-android-${{ runner.os }}-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties', '**/libs.versions.toml') }}
           restore-keys: |
+            fork-android-${{ runner.os }}-
             fork-android-
       - name: Install tools
         run: |
@@ -77,8 +78,11 @@ jobs:
           if [ -z "$sha" ]; then
             echo "save-relay: not linked (no sha256 pinned in $pin)"
           else
-            unzip -l "$apk" | grep -F 'lib/arm64-v8a/libsave_relay.so'
-            echo "save-relay: linked from the pinned .aar"
+            entries=$(unzip -l "$apk")
+            echo "$entries" | grep -F 'lib/arm64-v8a/libsave_relay.so'
+            echo "$entries" | grep -F 'assets/licenses/save-relay/LICENSE'
+            echo "$entries" | grep -F 'assets/licenses/save-relay/NOTICE'
+            echo "save-relay: linked from the pinned .aar (M8 lib + LICENSE/NOTICE verified)"
           fi
       - name: Upload debug APK
         uses: actions/upload-artifact@v7
@@ -111,9 +115,10 @@ jobs:
       ANDROID_NDK_VERSION: 27.3.13750724
       ANDROID_PLATFORM: android-37.0
       ANDROID_CMAKE_VERSION: 3.31.6
-      # Commit of save-relay tag v1.0.0-rc.4 (the version in src/android/app/save-relay.properties);
-      # bump it together with that file.
-      SAVE_RELAY_REF: d1d60e70fffd34cd8d7352498c8cd6cbb6c0bd7b
+      # Post-v1.0.0-rc.4 save-relay commit on main carrying both gameFiles* (PR #67) and mirror*
+      # (PR #68) bindings (v1.0.0-rc.4 / d1d60e70 lacked mirror*). Bump together with
+      # src/android/app/save-relay.properties once save-relay#375 publishes an Android .aar release.
+      SAVE_RELAY_REF: 4d83688223c98593f908239b3ed1051cf7f062f5
     steps:
       - uses: actions/checkout@v6
         with:
@@ -134,8 +139,10 @@ jobs:
             ~/.gradle/caches
             ~/.gradle/wrapper
             ${{ env.CCACHE_DIR }}
-          key: fork-android-linked-${{ github.sha }}
+          key: fork-android-linked-${{ runner.os }}-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties', '**/libs.versions.toml') }}-${{ env.SAVE_RELAY_REF }}
           restore-keys: |
+            fork-android-linked-${{ runner.os }}-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties', '**/libs.versions.toml') }}-
+            fork-android-linked-${{ runner.os }}-
             fork-android-linked-
       - name: Install tools
         run: |
@@ -151,15 +158,27 @@ jobs:
           rustup toolchain install stable --profile minimal
           rustup target add aarch64-linux-android --toolchain stable
           rustup default stable
-      - name: Build linked debug APK, lint and run unit tests
+      - name: Build linked debug & minified APKs, lint and run unit tests
         working-directory: src/android
         run: |
           set -o pipefail
           export JAVA_HOME="${JAVA_HOME_17_X64}"
           NDK_CCACHE="$(which ccache)"
           export NDK_CCACHE
-          ./gradlew --console=plain -PsaveRelayDir="${GITHUB_WORKSPACE}/save-relay" ktlintCheck assembleVanillaDebug testVanillaDebugUnitTest 2>&1 | tee "${GITHUB_WORKSPACE}/gradle-linked.log"
+          ./gradlew --console=plain -PsaveRelayDir="${GITHUB_WORKSPACE}/save-relay" ktlintCheck assembleVanillaDebug assembleVanillaRelWithDebInfo testVanillaDebugUnitTest 2>&1 | tee "${GITHUB_WORKSPACE}/gradle-linked.log"
           grep -F "(local)" "${GITHUB_WORKSPACE}/gradle-linked.log"
+      - name: Verify M8 APK packaging (libsave_relay.so, LICENSE, NOTICE)
+        run: |
+          for apk in \
+            src/android/app/build/outputs/apk/vanilla/debug/app-vanilla-debug.apk \
+            src/android/app/build/outputs/apk/vanilla/relWithDebInfo/app-vanilla-relWithDebInfo.apk; do
+            echo "Checking $apk"
+            test -f "$apk"
+            entries=$(unzip -l "$apk")
+            echo "$entries" | grep -F 'lib/arm64-v8a/libsave_relay.so'
+            echo "$entries" | grep -F 'assets/licenses/save-relay/LICENSE'
+            echo "$entries" | grep -F 'assets/licenses/save-relay/NOTICE'
+          done
       - name: Upload linked reports
         if: ${{ failure() }}
         uses: actions/upload-artifact@v7

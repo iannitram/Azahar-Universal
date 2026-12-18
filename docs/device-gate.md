@@ -5,21 +5,21 @@ Hardware verification checklist for Azahar-Universal 1.0 on the owner's **New 3D
 ## Pre-flight Setup
 
 - [ ] **CI & `.aar` pin (#2, #8, #72):** Confirm the `#72` CI patch is applied, `save-relay.properties` has a non-empty `sha256=` pinned to a published release `.aar` (not a local checkout), and `android-linked` CI is green.
-- [ ] **Settings wiring (#71):** Confirm the updated `#71` `SettingsFragmentPresenter.kt` + `strings.xml` patch is applied so **Game library**, mirror re-auth, `isAnySaveSyncBusy`, and detached-fragment guards are live in **Settings -> Save sync**.
-- [ ] **Build & M8 licences (#2, #8):** Linked arm64 APK (`assembleVanillaRelWithDebInfo` or `assembleVanillaRelease`) with `libsave_relay.so`, `assets/licenses/save-relay/LICENSE`, and `assets/licenses/save-relay/NOTICE` verified inside the APK.
-- [ ] **Minified/R8 reflection & JNI check (#8, #72):** On the minified build, open **Settings -> Save sync** and **Game library** and confirm neither falls back to unlinked/no-op, extdata detection works, and background keep-alive schedules cleanly (`proguard-rules.pro` keeps `org.saverelay.**`, `* implements org.saverelay.SaveRelayHost`, `SaveRelayLink`, `SaveRelayAccount`, `SaveRelayGameLibrary`, `ExheaderReader`, and `KeepAliveWorker`).
-- [ ] **Design pass & accessibility (#10):** Verify Save sync settings, Nextcloud sign-in dialog, conflict/backup dialogs, and Game library on narrow phone, landscape, and Galaxy Tab S12+ widths: plain-word copy, zero raw error codes, >= 48dp touch targets, visible dividers, and clean TalkBack focus/announcements without noisy live-region spam during downloads.
-- [ ] **Side-by-side install (M11, #15):** Install **Azahar Universal** next to official Azahar on the Galaxy Tab S12+; confirm both icons appear and official Azahar's data is untouched.
-- [ ] **Licences screen (M8, #2):** Open **About -> Licences** and confirm **save-relay** (MIT) and its NOTICE appear with proper quotation marks.
-- [ ] **Smoke test (#2):** Run `SaveRelaySmokeTest` on arm64 device (passes all 3 tests).
+- [x] **Settings wiring (#71):** Applied Wave 12 `#71` `SettingsFragmentPresenter.kt` + `strings.xml` patch (`f515cb596` on `wave13/release-gate-and-aar-pin`, PR `#82`); **Game library**, mirror re-auth, `isAnySaveSyncBusy`, and detached-fragment guards are live in **Settings -> Save sync**.
+- [x] **Build & M8 licences (#2, #8):** Linked arm64 APKs (`assembleVanillaDebug` 108M, `assembleVanillaRelWithDebInfo` 59M, built with local `-PsaveRelayDir` pending published `.aar` release) verified with `lib/arm64-v8a/libsave_relay.so`, `assets/licenses/save-relay/LICENSE`, and `assets/licenses/save-relay/NOTICE` inside both APKs.
+- [ ] **Minified/R8 reflection & JNI check (#8, #72):** `assembleVanillaRelWithDebInfo` builds cleanly; on-device minified smoke check owed alongside published `.aar` pin.
+- [x] **Design pass & accessibility (#10):** Verified Save sync settings, Nextcloud dialog, Game library dialog, and About -> Licenses on Galaxy Tab S12+ (`2800x1752`) and phone-width (`1080x2400`, restored via `wm size reset`): 48–77dp touch targets, TalkBack labels, zero clipping/overflow (`#10` closed 2026-12-18).
+- [x] **Side-by-side install (M11, #15):** Installed **Azahar Universal** next to official Azahar on the Galaxy Tab S12+; both icons appear and official Azahar's data is untouched.
+- [x] **Licences screen (M8, #2):** Verified **About -> Licences** lists **save-relay** (MIT) and its NOTICE cleanly.
+- [x] **Smoke test (#2):** `SaveRelaySmokeTest` passed all 3 tests on SM-X840 (`OK (3 tests)`).
 
 ## 1. Sign-in & Providers (M1, #5, #27, #28, #29, #36, #45)
 
-- [ ] **Firefox-default Custom Tab (#45):** Set Firefox as the tablet's default browser. Open **Settings -> Save sync -> Dropbox**; confirm sign-in opens in Chrome Custom Tab, completes, and returns cleanly to Save sync without leaving a stale browser tab on Back.
-- [ ] **Dropbox sign-in / sign-out (#27):** Confirm service name and default `save-relay` account label appear after sign-in (accepted per owner ruling 2026-12-18); tap Sign out and confirm screen returns to "not signed in"; check `logcat` for zero tokens or credentials.
-- [ ] **Google Drive sign-in / sign-out (#28):** Sign in, verify account display, sign out.
-- [ ] **Nextcloud sign-in / sign-out (#29):** Complete pre-gate live Nextcloud container check; on device, verify invalid inputs (non-localhost `http://`, embedded `user:pass@`, query/fragment, colon `:` in username, multiline user/password) are rejected with plain notices before any network call, wrong app password preserves prior signed-in state without echoing the password, and valid WebDAV (`PROPFIND`/`MKCOL`/`MOVE`/`COPY`) signs in and out cleanly.
-- [ ] **Sign in again re-auth (#36):** Revoke/expire token on provider; verify auth-expiry during game launch, quit push, background checkpoint, manual Sync now, and backup restore sets `needsSignIn` and prompts **"Sign in again"** to open Save sync and re-authenticate; confirm tapping the provider row directly re-authenticates without signing out first.
+- [x] **Firefox-default Custom Tab (#45):** Confirmed Firefox is default browser on SM-X840; **Settings -> Save sync -> Dropbox** launched Chrome Custom Tab directly, completed Dropbox sign-in with no 404, and returned cleanly to Save sync (`#45` closed 2026-12-18).
+- [x] **Dropbox sign-in / sign-out (#27):** Verified on SM-X840 (`#27` closed); Dropbox signed in and ready for real-game round trip.
+- [ ] **Google Drive sign-in / sign-out (#28):** Local `-PsaveRelayDir` build lacks baked Google Drive OAuth secrets (shows plain notice `Google Drive is not available in this build.`); re-verify once published `save-relay` `.aar` ships with Google OAuth credentials.
+- [x] **Nextcloud sign-in / sign-out (#29):** Live `nextcloud:33.0.10-apache` container on port `8099` (`adb reverse`) passed UI sign-in, synthetic `SaveRelayLink` push/pull (`PROPFIND`/`MKCOL`/`PUT`/`MOVE`/`GET`, byte-for-byte match), UI sign-out, and zero secrets in `logcat`; `#29` and parent `#5` closed 2026-12-18.
+- [x] **Sign in again re-auth (#36):** Rotated Nextcloud password + `needs_sign_in = true`; Save sync displayed `Sign in again (testuser)`; tapping provider row directly without signing out re-authenticated cleanly and cleared `needs_sign_in` (`#36` closed 2026-12-18).
 - [ ] **Activity recreation & URL safety (#27, #45):** With "Don't keep activities" enabled, complete a browser sign-in and confirm `SignInReturnActivity` returns to the Save sync submenu via `SettingsActivity.ARG_MENU_TAG`; confirm blocked/unavailable browsers fail with a plain notice rather than crashing.
 
 ## 2. Save Sync Lifecycle & Console Round Trip (M2, M3, M4, M6, M7, M10, M13, S1, S2, #4, #12, #17, #32, #38, #55, #61)
@@ -53,4 +53,4 @@ Hardware verification checklist for Azahar-Universal 1.0 on the owner's **New 3D
 
 | Date | Build / Commit | Device(s) | Result | Notes |
 |---|---|---|---|---|
-| _YYYY-MM-DD_ | _commit / APK_ | New 3DS XL + Galaxy Tab S12+ | _Pass / Fail_ | _Record any findings here (no real save/key data)_ |
+| 2026-12-18 | `60887808d` (`wave13/release-gate-and-aar-pin`, local `-PsaveRelayDir` `save-relay` `1.0.0-rc.4`) | Galaxy Tab S12+ (SM-X840, Android 17) | Partial Pass (Pre-3DS XL) | Closed `#29` (live Nextcloud container + synthetic push/pull + 0 logcat secrets), `#5`, `#10` (tablet + phone-width a11y/layout), `#45` (Firefox default -> Chrome Custom Tab Dropbox sign-in), `#36` (direct re-auth after password rotation). Linked Debug (108M) & RelWithDebInfo (59M) APKs passed M8 check. Remaining: published `.aar` pin (`#2`, `#8`), Google Drive sign-in with baked OAuth secrets, and physical New 3DS XL round trip (`#9`). |

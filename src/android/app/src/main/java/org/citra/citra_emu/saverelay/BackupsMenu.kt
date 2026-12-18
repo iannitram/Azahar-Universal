@@ -27,38 +27,48 @@ object BackupsMenu {
         if (!loading.compareAndSet(false, true)) return
         val appContext = context.applicationContext
         val ref = WeakReference(context)
+        val cancelled = AtomicBoolean(false)
         val progress: AlertDialog? = if (isActivityAlive(context)) {
             runCatching {
                 MaterialAlertDialogBuilder(context)
                     .setTitle(R.string.save_backups)
                     .setMessage(R.string.save_backups_loading)
                     .setCancelable(true)
+                    .setNegativeButton(android.R.string.cancel) { d, _ -> d.cancel() }
+                    .setOnCancelListener { cancelled.set(true) }
                     .show()
             }.getOrNull()
         } else {
             null
         }
-        SaveSync.listBackups(game) { backups ->
-            loading.set(false)
-            runCatching { progress?.dismiss() }
-            val uiContext = ref.get()
-            when {
-                backups == null -> toast(appContext, Words.backupsFailed(game.title))
+        try {
+            SaveSync.listBackups(game) { backups ->
+                loading.set(false)
+                runCatching { progress?.dismiss() }
+                if (cancelled.get()) return@listBackups
+                val uiContext = ref.get()
+                when {
+                    backups == null -> toast(appContext, Words.backupsFailed(game.title))
 
-                backups.isEmpty() -> toast(appContext, Words.noBackups(game.title))
+                    backups.isEmpty() -> toast(appContext, Words.noBackups(game.title))
 
-                uiContext != null && isActivityAlive(uiContext) -> {
-                    runCatching {
-                        MaterialAlertDialogBuilder(uiContext)
-                            .setTitle(R.string.save_backups)
-                            .setItems(backups.map { it.label() }.toTypedArray()) { _, which ->
-                                confirm(uiContext, game, backups[which])
-                            }
-                            .setNegativeButton(android.R.string.cancel, null)
-                            .show()
+                    uiContext != null && isActivityAlive(uiContext) -> {
+                        runCatching {
+                            MaterialAlertDialogBuilder(uiContext)
+                                .setTitle(R.string.save_backups)
+                                .setItems(backups.map { it.label() }.toTypedArray()) { _, which ->
+                                    confirm(uiContext, game, backups[which])
+                                }
+                                .setNegativeButton(android.R.string.cancel, null)
+                                .show()
+                        }
                     }
                 }
             }
+        } catch (t: Throwable) {
+            loading.set(false)
+            runCatching { progress?.dismiss() }
+            throw t
         }
     }
 

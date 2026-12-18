@@ -73,7 +73,8 @@ object SaveSyncScreen {
             val result = step()
             val target = ref.get() ?: return@Thread
             target.runOnUiThread {
-                if (!target.isFinishing && !target.isDestroyed) {
+                val live = ref.get() ?: return@runOnUiThread
+                if (!live.isFinishing && !live.isDestroyed) {
                     done(result)
                 }
             }
@@ -141,15 +142,21 @@ object SaveSyncScreen {
 
         val container = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(padH, padTop, padH, 0)
+            setPadding(padH, padTop, padH, gap)
         }
         val instructions = TextView(activity).apply {
             setText(R.string.save_sync_nextcloud_instructions)
             setPadding(0, 0, 0, gap)
+            setTextColor(
+                MaterialColors.getColor(
+                    this,
+                    com.google.android.material.R.attr.colorOnSurfaceVariant,
+                    currentTextColor
+                )
+            )
         }
         val serverInput = EditText(activity).apply {
             setHint(R.string.save_sync_nextcloud_server_hint)
-            contentDescription = activity.getString(R.string.save_sync_nextcloud_server_hint)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
             imeOptions = EditorInfo.IME_ACTION_NEXT
             minHeight = minTouch
@@ -157,7 +164,6 @@ object SaveSyncScreen {
         }
         val userInput = EditText(activity).apply {
             setHint(R.string.save_sync_nextcloud_user_hint)
-            contentDescription = activity.getString(R.string.save_sync_nextcloud_user_hint)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             imeOptions = EditorInfo.IME_ACTION_NEXT
             minHeight = minTouch
@@ -165,7 +171,6 @@ object SaveSyncScreen {
         }
         val passwordInput = EditText(activity).apply {
             setHint(R.string.save_sync_nextcloud_password_hint)
-            contentDescription = activity.getString(R.string.save_sync_nextcloud_password_hint)
             isSingleLine = true
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
             imeOptions = EditorInfo.IME_ACTION_DONE
@@ -193,15 +198,18 @@ object SaveSyncScreen {
 
         val scroll = ScrollView(activity).apply { addView(container) }
 
-        val dialog = MaterialAlertDialogBuilder(activity)
-            .setTitle(R.string.save_sync_nextcloud)
-            .setView(scroll)
-            .setPositiveButton(R.string.save_sync_sign_in, null)
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
+        val dialog = runCatching {
+            MaterialAlertDialogBuilder(activity)
+                .setTitle(R.string.save_sync_nextcloud)
+                .setView(scroll)
+                .setPositiveButton(R.string.save_sync_sign_in, null)
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
+        }.getOrNull() ?: return null
 
+        var submitted = false
         val submit = {
-            if (!activity.isFinishing && !activity.isDestroyed) {
+            if (!submitted && !activity.isFinishing && !activity.isDestroyed) {
                 val server = serverInput.text?.toString().orEmpty()
                 val user = userInput.text?.toString().orEmpty()
                 val password = passwordInput.text?.toString().orEmpty()
@@ -209,7 +217,9 @@ object SaveSyncScreen {
                 if (problem != null) {
                     errorView.text = problem
                     errorView.visibility = View.VISIBLE
+                    scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
                 } else {
+                    submitted = true
                     dialog.dismiss()
                     onSubmit(server, user, password)
                 }

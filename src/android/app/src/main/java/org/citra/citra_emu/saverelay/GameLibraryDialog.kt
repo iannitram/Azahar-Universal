@@ -8,6 +8,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.DialogInterface
 import android.graphics.Color
+import android.graphics.Typeface
 import android.net.Uri
 import android.view.View
 import android.widget.LinearLayout
@@ -15,6 +16,7 @@ import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
+import androidx.core.view.ViewCompat
 import androidx.preference.PreferenceManager
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.color.MaterialColors
@@ -40,6 +42,8 @@ object GameLibraryDialog {
     private const val CLIENT_CLASS = "org.citra.citra_emu.saverelay.SaveRelayGameLibrary"
     private const val STATE_DIR_NAME = "game-library-state"
     private const val DEFAULT_GAMES_DIR_NAME = "games"
+
+    private val showing = AtomicBoolean(false)
 
     private val worker: ExecutorService = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "GameLibrary").apply { isDaemon = true }
@@ -99,28 +103,36 @@ object GameLibraryDialog {
         onLibraryChanged: (() -> Unit)? = null
     ) {
         if (activity.isFinishing || activity.isDestroyed) return
+        if (!showing.compareAndSet(false, true)) return
 
         val client = createClient(activity)
         if (!client.isAvailable) {
-            MaterialAlertDialogBuilder(activity)
-                .setTitle(R.string.game_library_title)
-                .setMessage(R.string.game_library_unavailable)
-                .setPositiveButton(R.string.game_library_action_close, null)
-                .show()
+            runCatching {
+                MaterialAlertDialogBuilder(activity)
+                    .setTitle(R.string.game_library_title)
+                    .setMessage(R.string.game_library_unavailable)
+                    .setPositiveButton(R.string.game_library_action_close, null)
+                    .setOnDismissListener { showing.set(false) }
+                    .show()
+            }.onFailure { showing.set(false) }
             return
         }
         if (!SaveSync.isSignedIn(activity)) {
-            MaterialAlertDialogBuilder(activity)
-                .setTitle(R.string.game_library_title)
-                .setMessage(R.string.game_library_not_signed_in)
-                .setPositiveButton(R.string.save_sync_sign_in) { _, _ ->
-                    SettingsActivity.launch(activity, CitraSettings.SECTION_SAVE_SYNC)
-                }
-                .setNegativeButton(R.string.game_library_action_close, null)
-                .show()
+            runCatching {
+                MaterialAlertDialogBuilder(activity)
+                    .setTitle(R.string.game_library_title)
+                    .setMessage(R.string.game_library_not_signed_in)
+                    .setPositiveButton(R.string.save_sync_sign_in) { _, _ ->
+                        SettingsActivity.launch(activity, CitraSettings.SECTION_SAVE_SYNC)
+                    }
+                    .setNegativeButton(R.string.game_library_action_close, null)
+                    .setOnDismissListener { showing.set(false) }
+                    .show()
+            }.onFailure { showing.set(false) }
             return
         }
 
+        val appContext = activity.applicationContext
         val gamesRoot = resolveGamesDir(activity)
         val stateRoot = resolveStateDir(activity)
         val controller = GameLibraryController(client)
@@ -130,6 +142,7 @@ object GameLibraryDialog {
         val padH = (20 * density).toInt()
         val padV = (12 * density).toInt()
         val gap = (8 * density).toInt()
+        val minTouch = (48 * density).toInt()
 
         val root = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
@@ -159,6 +172,7 @@ object GameLibraryDialog {
         ).apply {
             setText(R.string.game_library_action_cancel)
             visibility = View.GONE
+            minHeight = minTouch
             setOnClickListener {
                 isEnabled = false
                 cancelWorker.execute { viewModel.cancel() }
@@ -170,29 +184,53 @@ object GameLibraryDialog {
 
         root.addView(freeSpaceView)
         root.addView(statusView)
-        root.addView(progressBar)
-        root.addView(cancelButton)
+        root.addView(
+            progressBar,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = gap }
+        )
+        root.addView(
+            cancelButton,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = gap }
+        )
         root.addView(listContainer)
 
         val scroll = ScrollView(activity).apply { addView(root) }
 
         val defaultTextColor = statusView.currentTextColor
+        val secondaryTextColor = MaterialColors.getColor(
+            statusView,
+            com.google.android.material.R.attr.colorOnSurfaceVariant,
+            defaultTextColor
+        )
+        val dividerColor = MaterialColors.getColor(
+            statusView,
+            com.google.android.material.R.attr.colorOutlineVariant,
+            Color.GRAY
+        )
+        freeSpaceView.setTextColor(secondaryTextColor)
         val errorTextColor = MaterialColors.getColor(
             statusView,
             com.google.android.material.R.attr.colorError,
             Color.RED
         )
-        var dismissed = false
+        val dismissed = AtomicBoolean(false)
         var dialogRef: AlertDialog? = null
         lateinit var refreshAction: () -> Unit
 
         fun isAlive(): Boolean =
-            !dismissed && !activity.isFinishing && !activity.isDestroyed &&
+            !dismissed.get() && !activity.isFinishing && !activity.isDestroyed &&
                 (dialogRef == null || dialogRef?.isShowing == true)
 
         fun renderProgress(active: GameInstallProgress, entries: List<GameLibraryEntry>) {
             if (!isAlive()) return
             val title = entries.firstOrNull { it.appId == active.appId }?.title ?: active.appId
+            statusView.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_NONE
             statusView.setTextColor(defaultTextColor)
             statusView.text = if (active.bytesTotal > 0L) {
                 activity.getString(
@@ -211,12 +249,15 @@ object GameLibraryDialog {
             statusView.visibility = View.VISIBLE
             progressBar.visibility = View.VISIBLE
             progressBar.isIndeterminate = active.bytesTotal <= 0L
+            progressBar.contentDescription = statusView.text
             if (active.bytesTotal > 0L) {
                 val permille = ((active.bytesDone * 1000L) / active.bytesTotal)
                     .toInt()
                     .coerceIn(0, 1000)
                 progressBar.progress = permille
             }
+            val cancelLabel = activity.getString(R.string.game_library_action_cancel)
+            cancelButton.contentDescription = "$cancelLabel $title"
             cancelButton.visibility = View.VISIBLE
         }
 
@@ -240,6 +281,7 @@ object GameLibraryDialog {
                 cancelButton.isEnabled = true
                 renderProgress(active, ui.entries)
             } else {
+                statusView.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
                 progressBar.visibility = View.GONE
                 cancelButton.visibility = View.GONE
                 when {
@@ -272,21 +314,35 @@ object GameLibraryDialog {
             }
 
             listContainer.removeAllViews()
-            ui.entries.forEach { entry ->
+            val dividerHeight = (1 * density).toInt().coerceAtLeast(1)
+            ui.entries.forEachIndexed { index, entry ->
+                if (index > 0) {
+                    listContainer.addView(
+                        View(activity).apply { setBackgroundColor(dividerColor) },
+                        LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            dividerHeight
+                        )
+                    )
+                }
                 listContainer.addView(
                     buildEntryRow(
                         activity = activity,
                         entry = entry,
-                        busy = busy,
+                        busy = busy || ui.isLoading,
                         gap = gap,
+                        minTouch = minTouch,
+                        secondaryTextColor = secondaryTextColor,
                         errorTextColor = errorTextColor,
                         onInstall = {
                             startInstall(
                                 activity = activity,
+                                appContext = appContext,
                                 controller = controller,
                                 viewModel = viewModel,
                                 entry = entry,
                                 isAlive = ::isAlive,
+                                isDismissed = { dismissed.get() },
                                 renderProgress = ::renderProgress,
                                 render = ::render,
                                 onLibraryChanged = onLibraryChanged
@@ -297,6 +353,7 @@ object GameLibraryDialog {
                         onRemove = {
                             confirmRemove(
                                 activity = activity,
+                                appContext = appContext,
                                 viewModel = viewModel,
                                 entry = entry,
                                 isAlive = ::isAlive,
@@ -324,7 +381,7 @@ object GameLibraryDialog {
                     } catch (_: Exception) {
                         viewModel.state.copy(
                             isLoading = false,
-                            lastError = activity.getString(R.string.game_library_error_generic)
+                            lastError = appContext.getString(R.string.game_library_error_generic)
                         )
                     }
                     activity.runOnUiThread { render(updated) }
@@ -332,14 +389,22 @@ object GameLibraryDialog {
             }
         }
 
-        val dialog = MaterialAlertDialogBuilder(activity)
-            .setTitle(R.string.game_library_title)
-            .setView(scroll)
-            .setNeutralButton(R.string.game_library_action_refresh, null)
-            .setPositiveButton(R.string.game_library_action_close, null)
-            .show()
+        val dialog = runCatching {
+            MaterialAlertDialogBuilder(activity)
+                .setTitle(R.string.game_library_title)
+                .setView(scroll)
+                .setNeutralButton(R.string.game_library_action_refresh, null)
+                .setPositiveButton(R.string.game_library_action_close, null)
+                .show()
+        }.getOrElse {
+            showing.set(false)
+            return
+        }
         dialogRef = dialog
-        dialog.setOnDismissListener { dismissed = true }
+        dialog.setOnDismissListener {
+            dismissed.set(true)
+            showing.set(false)
+        }
 
         dialog.getButton(DialogInterface.BUTTON_NEUTRAL)?.setOnClickListener {
             refreshAction()
@@ -350,10 +415,12 @@ object GameLibraryDialog {
 
     private fun startInstall(
         activity: Activity,
+        appContext: Context,
         controller: GameLibraryController,
         viewModel: GameLibraryViewModel,
         entry: GameLibraryEntry,
         isAlive: () -> Boolean,
+        isDismissed: () -> Boolean,
         renderProgress: (GameInstallProgress, List<GameLibraryEntry>) -> Unit,
         render: (GameLibraryUiState) -> Unit,
         onLibraryChanged: (() -> Unit)?,
@@ -370,30 +437,30 @@ object GameLibraryDialog {
         activity.runOnUiThread {
             if (isAlive()) render(viewModel.state.copy(activeDownload = initial))
         }
-        val running = AtomicBoolean(true)
-        val poller = Thread(
-            {
-                while (running.get()) {
-                    try {
-                        Thread.sleep(500L)
-                    } catch (_: InterruptedException) {
-                        break
-                    }
-                    if (!running.get()) break
-                    val snap = runCatching { controller.progress() }.getOrNull() ?: continue
-                    if (snap.state == GameLibraryController.STATE_RUNNING) {
-                        activity.runOnUiThread {
-                            if (isAlive()) renderProgress(snap, viewModel.state.entries)
+        worker.execute {
+            val running = AtomicBoolean(true)
+            val poller = Thread(
+                {
+                    while (running.get() && !isDismissed()) {
+                        try {
+                            Thread.sleep(500L)
+                        } catch (_: InterruptedException) {
+                            break
+                        }
+                        if (!running.get() || isDismissed()) break
+                        val snap = runCatching { controller.progress() }.getOrNull() ?: continue
+                        if (snap.state == GameLibraryController.STATE_RUNNING) {
+                            activity.runOnUiThread {
+                                if (isAlive()) renderProgress(snap, viewModel.state.entries)
+                            }
                         }
                     }
-                }
-            },
-            "game-library-progress"
-        ).apply {
-            isDaemon = true
-            start()
-        }
-        worker.execute {
+                },
+                "game-library-progress"
+            ).apply {
+                isDaemon = true
+                start()
+            }
             val result = try {
                 viewModel.install(entry.appId) { progress ->
                     activity.runOnUiThread {
@@ -402,18 +469,29 @@ object GameLibraryDialog {
                 }
             } catch (_: Exception) {
                 GameInstallResult.Failed(
-                    activity.getString(R.string.game_library_error_generic)
+                    appId = entry.appId,
+                    code = "unknown",
+                    message = appContext.getString(R.string.game_library_error_generic)
                 )
             } finally {
                 running.set(false)
                 poller.interrupt()
             }
             activity.runOnUiThread {
-                if (!isAlive()) return@runOnUiThread
-                render(viewModel.state)
-                if (result is GameInstallResult.Complete) {
+                if (result is GameInstallResult.Complete &&
+                    !activity.isFinishing && !activity.isDestroyed
+                ) {
                     onLibraryChanged?.invoke()
                 }
+                if (!isAlive()) return@runOnUiThread
+                val ui = if (
+                    result is GameInstallResult.Failed && viewModel.state.lastError == null
+                ) {
+                    viewModel.state.copy(activeDownload = null, lastError = result.message)
+                } else {
+                    viewModel.state
+                }
+                render(ui)
                 if (result !is GameInstallResult.Failed) {
                     refresh()
                 }
@@ -423,6 +501,7 @@ object GameLibraryDialog {
 
     private fun confirmRemove(
         activity: Activity,
+        appContext: Context,
         viewModel: GameLibraryViewModel,
         entry: GameLibraryEntry,
         isAlive: () -> Boolean,
@@ -431,30 +510,49 @@ object GameLibraryDialog {
         refresh: () -> Unit
     ) {
         if (!isAlive()) return
-        MaterialAlertDialogBuilder(activity)
-            .setTitle(activity.getString(R.string.game_library_confirm_remove_title, entry.title))
-            .setMessage(R.string.game_library_confirm_remove_message)
-            .setPositiveButton(R.string.game_library_action_remove) { _, _ ->
-                worker.execute {
-                    val result = try {
-                        viewModel.remove(entry.appId)
-                    } catch (_: Exception) {
-                        GameRemoveResult.Failed(
-                            activity.getString(R.string.game_library_error_generic)
-                        )
+        runCatching {
+            MaterialAlertDialogBuilder(activity)
+                .setTitle(
+                    activity.getString(R.string.game_library_confirm_remove_title, entry.title)
+                )
+                .setMessage(R.string.game_library_confirm_remove_message)
+                .setPositiveButton(R.string.game_library_action_remove) { _, _ ->
+                    if (isAlive()) {
+                        render(viewModel.state.copy(isLoading = true))
                     }
-                    activity.runOnUiThread {
-                        if (!isAlive()) return@runOnUiThread
-                        render(viewModel.state)
-                        if (result is GameRemoveResult.Removed) {
-                            onLibraryChanged?.invoke()
-                            refresh()
+                    worker.execute {
+                        val result = try {
+                            viewModel.remove(entry.appId)
+                        } catch (_: Exception) {
+                            GameRemoveResult.Refused(
+                                appContext.getString(R.string.game_library_error_generic)
+                            )
+                        }
+                        activity.runOnUiThread {
+                            if (result is GameRemoveResult.Removed &&
+                                !activity.isFinishing && !activity.isDestroyed
+                            ) {
+                                onLibraryChanged?.invoke()
+                            }
+                            if (!isAlive()) return@runOnUiThread
+                            val ui = if (
+                                result is GameRemoveResult.Refused &&
+                                viewModel.state.lastError == null
+                            ) {
+                                viewModel.state.copy(isLoading = false, lastError = result.reason)
+                            } else {
+                                viewModel.state
+                            }
+                            render(ui)
+                            if (result is GameRemoveResult.Removed) {
+                                refresh()
+                            }
                         }
                     }
                 }
-            }
-            .setNegativeButton(R.string.game_library_action_cancel, null)
-            .show()
+                .setNegativeButton(R.string.game_library_action_cancel, null)
+                .show()
+        }
     }
 
     private fun buildEntryRow(
@@ -462,6 +560,8 @@ object GameLibraryDialog {
         entry: GameLibraryEntry,
         busy: Boolean,
         gap: Int,
+        minTouch: Int,
+        secondaryTextColor: Int,
         errorTextColor: Int,
         onInstall: () -> Unit,
         onRemove: () -> Unit
@@ -473,6 +573,8 @@ object GameLibraryDialog {
         val titleView = TextView(activity).apply {
             text = entry.title
             textSize = 16f
+            setTypeface(typeface, Typeface.BOLD)
+            ViewCompat.setAccessibilityHeading(this, true)
         }
         val statusText = when (entry.status) {
             GameInstallStatus.INSTALLED ->
@@ -505,7 +607,10 @@ object GameLibraryDialog {
                 )
             }
         }
-        val detailView = TextView(activity).apply { text = details }
+        val detailView = TextView(activity).apply {
+            text = details
+            setTextColor(secondaryTextColor)
+        }
 
         row.addView(titleView)
         row.addView(detailView)
@@ -524,7 +629,12 @@ object GameLibraryDialog {
             setPadding(0, gap / 2, 0, 0)
         }
 
-        if (entry.status != GameInstallStatus.INSTALLED) {
+        val showInstall = entry.status != GameInstallStatus.INSTALLED
+        val showRemove = entry.status == GameInstallStatus.INSTALLED ||
+            entry.status == GameInstallStatus.UPDATE
+        val twoButtons = showInstall && showRemove
+
+        if (showInstall) {
             val labelRes = when {
                 entry.canResume -> R.string.game_library_action_resume
                 entry.status == GameInstallStatus.UPDATE -> R.string.game_library_action_update
@@ -534,15 +644,22 @@ object GameLibraryDialog {
             val installBtn = MaterialButton(activity).apply {
                 text = label
                 contentDescription = "$label ${entry.title}"
+                minHeight = minTouch
                 isEnabled = !busy
                 setOnClickListener { onInstall() }
             }
-            actions.addView(installBtn)
+            val lp = if (twoButtons) {
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            } else {
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+            }
+            actions.addView(installBtn, lp)
         }
 
-        if (entry.status == GameInstallStatus.INSTALLED ||
-            entry.status == GameInstallStatus.UPDATE
-        ) {
+        if (showRemove) {
             val label = activity.getString(R.string.game_library_action_remove)
             val removeBtn = MaterialButton(
                 activity,
@@ -551,13 +668,18 @@ object GameLibraryDialog {
             ).apply {
                 text = label
                 contentDescription = "$label ${entry.title}"
+                minHeight = minTouch
                 isEnabled = !busy
                 setOnClickListener { onRemove() }
             }
-            val lp = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
+            val lp = if (twoButtons) {
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            } else {
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+            }.apply {
                 if (actions.childCount > 0) marginStart = gap
             }
             actions.addView(removeBtn, lp)

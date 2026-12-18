@@ -253,6 +253,15 @@ class SettingsActivity :
         binding.toolbarSettingsLayout.title = title
     }
 
+    /** Consumes the one-shot auto sign-in flag set by the "Sign in again" notice (#36). */
+    fun consumeSaveSyncAutoSignIn(): Boolean {
+        val shouldStart = intent?.getBooleanExtra(ARG_AUTO_SIGN_IN, false) == true
+        if (shouldStart) {
+            intent?.removeExtra(ARG_AUTO_SIGN_IN)
+        }
+        return shouldStart
+    }
+
     private val settingsFragment: SettingsFragment?
         get() = supportFragmentManager.findFragmentByTag(FRAGMENT_TAG) as SettingsFragment?
 
@@ -284,6 +293,7 @@ class SettingsActivity :
         private const val ARG_MENU_TAG = "menu_tag"
         private const val ARG_GAME_ID = "game_id"
         private const val ARG_GAME_TITLE = "game_title"
+        private const val ARG_AUTO_SIGN_IN = "save_sync_auto_sign_in"
         private const val FRAGMENT_TAG = "settings"
 
         @JvmStatic
@@ -312,6 +322,14 @@ class SettingsActivity :
             settings.putExtra(ARG_GAME_ID, gameId)
             settings.putExtra(ARG_GAME_TITLE, gameTitle)
             launcher.launch(settings)
+        }
+
+        /** Opens Save sync settings and starts sign-in for the active service (#36). */
+        fun launchSaveSyncSignIn(context: Context) {
+            val settings = Intent(context, SettingsActivity::class.java)
+            settings.putExtra(ARG_MENU_TAG, CitraSettings.SECTION_SAVE_SYNC)
+            settings.putExtra(ARG_AUTO_SIGN_IN, true)
+            context.startActivity(settings)
         }
     }
 }

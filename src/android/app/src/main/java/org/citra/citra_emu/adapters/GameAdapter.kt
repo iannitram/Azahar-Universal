@@ -42,6 +42,7 @@ import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.color.MaterialColors
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.materialswitch.MaterialSwitch
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -753,6 +754,17 @@ class GameAdapter(
         backupsButton.setOnClickListener {
             bottomSheetDialog.dismiss()
             BackupsMenu.show(context, game)
+        }
+
+        val syncSwitch = bottomSheetView.findViewById<MaterialSwitch>(R.id.about_game_sync_switch)
+        if (SaveSync.canSyncGame(context, game)) {
+            syncSwitch.visibility = View.VISIBLE
+            syncSwitch.isChecked = SaveSync.isGameSyncEnabled(context, game)
+            syncSwitch.setOnCheckedChangeListener { _, isChecked ->
+                SaveSync.setGameSyncEnabled(context, game, isChecked)
+            }
+        } else {
+            syncSwitch.visibility = View.GONE
         }
 
         val bottomSheetBehavior = bottomSheetDialog.getBehavior()

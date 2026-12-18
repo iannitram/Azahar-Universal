@@ -338,6 +338,135 @@ class SaveSyncAccountTest {
         val noName = SaveSyncAccount.parseStatus(FakeAccountRelay.signedInStatus("dropbox", ""))
         assertTrue(noName?.account.isNullOrEmpty())
     }
+
+    // --- Issue #36: Sign in again ---
+
+    @Test
+    fun needsSignInStateIsReportedFromStoreAndStatusJson() {
+        val store = NeedsSignInStore.Memory(initial = true)
+        val acct = SaveSyncAccount(relay, store)
+        relay.status = FakeAccountRelay.signedInStatus("dropbox", FakeAccountRelay.ACCOUNT)
+
+        val fromStore = acct.current().signedIn
+        assertEquals(
+            SignedIn(SyncService.DROPBOX, FakeAccountRelay.ACCOUNT, needsSignIn = true),
+            fromStore
+        )
+
+        val fromJson = SaveSyncAccount.parseStatus(
+            FakeAccountRelay.signedInStatus(
+                "dropbox",
+                FakeAccountRelay.ACCOUNT,
+                needsSignIn = true
+            )
+        )
+        assertEquals(
+            SignedIn(SyncService.DROPBOX, FakeAccountRelay.ACCOUNT, needsSignIn = true),
+            fromJson
+        )
+    }
+
+    @Test
+    fun tappingDropboxInNeedsSignInStartsSignInDirectlyWithoutSignOut() {
+        val store = NeedsSignInStore.Memory(initial = true)
+        val acct = SaveSyncAccount(relay, store)
+        relay.status = FakeAccountRelay.signedInStatus("dropbox", FakeAccountRelay.ACCOUNT)
+
+        val before = acct.current().signedIn
+        assertTrue(before?.needsSignIn == true)
+        assertTrue(acct.canStartSignIn(before, SyncService.DROPBOX))
+        assertFalse(acct.canStartSignIn(before, SyncService.GOOGLE_DRIVE))
+        assertEquals(SyncService.DROPBOX, acct.signInAgainService(before))
+
+        relay.calls.clear()
+        var openedPage: String? = null
+        val after = acct.signIn(SyncService.DROPBOX) { openedPage = it }
+
+        assertEquals(
+            SignedIn(SyncService.DROPBOX, FakeAccountRelay.ACCOUNT, needsSignIn = false),
+            after.signedIn
+        )
+        assertNull(after.note)
+        assertEquals(FakeAccountRelay.PAGE, openedPage)
+        assertFalse(store.isNeeded())
+        assertFalse(relay.calls.contains("signOut"))
+        assertEquals(listOf("status", "start:dropbox", "finish", "status"), relay.calls)
+    }
+
+    @Test
+    fun tappingGoogleDriveInNeedsSignInStartsSignInDirectlyWithoutSignOut() {
+        val store = NeedsSignInStore.Memory(initial = true)
+        val acct = SaveSyncAccount(relay, store)
+        relay.status = FakeAccountRelay.signedInStatus("gdrive", FakeAccountRelay.GDRIVE_ACCOUNT)
+
+        val before = acct.current().signedIn
+        assertTrue(before?.needsSignIn == true)
+        assertTrue(acct.canStartSignIn(before, SyncService.GOOGLE_DRIVE))
+        assertEquals(SyncService.GOOGLE_DRIVE, acct.signInAgainService(before))
+
+        relay.calls.clear()
+        var openedPage: String? = null
+        val after = acct.signIn(SyncService.GOOGLE_DRIVE) { openedPage = it }
+
+        assertEquals(
+            SignedIn(
+                SyncService.GOOGLE_DRIVE,
+                FakeAccountRelay.GDRIVE_ACCOUNT,
+                needsSignIn = false
+            ),
+            after.signedIn
+        )
+        assertNull(after.note)
+        assertEquals(FakeAccountRelay.GDRIVE_PAGE, openedPage)
+        assertFalse(store.isNeeded())
+        assertFalse(relay.calls.contains("signOut"))
+    }
+
+    @Test
+    fun tappingNextcloudInNeedsSignInStartsSignInDirectlyWithoutSignOut() {
+        val store = NeedsSignInStore.Memory(initial = true)
+        val acct = SaveSyncAccount(relay, store)
+        relay.status = FakeAccountRelay.signedInStatus("nextcloud", FakeAccountRelay.NC_ACCOUNT)
+
+        val before = acct.current().signedIn
+        assertTrue(before?.needsSignIn == true)
+        assertTrue(acct.canStartSignIn(before, SyncService.NEXTCLOUD))
+        assertEquals(SyncService.NEXTCLOUD, acct.signInAgainService(before))
+
+        relay.calls.clear()
+        val after = acct.signInNextcloud(
+            "https://cloud.example.test",
+            "ada",
+            "new-app-pass-5678"
+        )
+
+        assertEquals(
+            SignedIn(SyncService.NEXTCLOUD, FakeAccountRelay.NC_ACCOUNT, needsSignIn = false),
+            after.signedIn
+        )
+        assertNull(after.note)
+        assertFalse(store.isNeeded())
+        assertFalse(relay.calls.contains("signOut"))
+    }
+
+    @Test
+    fun failedReSignInPreservesNeedsSignInStateAndSignedOutHasNoSignInAgainService() {
+        val store = NeedsSignInStore.Memory(initial = true)
+        val acct = SaveSyncAccount(relay, store)
+        relay.status = FakeAccountRelay.signedInStatus("dropbox", FakeAccountRelay.ACCOUNT)
+        relay.finishAnswer = FakeAccountRelay.error("cancelled")
+
+        val after = acct.signIn(SyncService.DROPBOX) {}
+        assertEquals(
+            SignedIn(SyncService.DROPBOX, FakeAccountRelay.ACCOUNT, needsSignIn = true),
+            after.signedIn
+        )
+        assertTrue(store.isNeeded())
+
+        relay.status = FakeAccountRelay.signedOutStatus()
+        assertNull(acct.signInAgainService())
+        assertFalse(store.isNeeded())
+    }
 }
 
 /** A fake of the save-relay account calls, and the helper's cancel and foreground, as JSON. */
@@ -423,9 +552,16 @@ class FakeAccountRelay : AccountRelay {
                 """"class":"$errorClass"$msgPart}}"""
         }
 
-        fun signedInStatus(service: String, account: String): String =
-            """{"ok":true,"command":"status","data":{"configured":true,"service":"$service",""" +
-                """"account":"$account","mirror":null}}"""
+        fun signedInStatus(
+            service: String,
+            account: String,
+            needsSignIn: Boolean = false
+        ): String {
+            val reauthPart = if (needsSignIn) ""","needs_sign_in":true""" else ""
+            return """{"ok":true,"command":"status","data":{""" +
+                """"configured":true,"service":"$service",""" +
+                """"account":"$account"$reauthPart,"mirror":null}}"""
+        }
 
         fun signedOutStatus(): String =
             """{"ok":true,"command":"status","data":{"configured":false,""" +

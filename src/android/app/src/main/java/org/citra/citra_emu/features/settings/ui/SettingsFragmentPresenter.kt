@@ -1828,7 +1828,15 @@ class SettingsFragmentPresenter(
         val signedIn = account.current().signedIn
         val accountLine = when {
             signedIn == null -> settingsActivity.getString(R.string.save_sync_not_signed_in)
+
+            signedIn.needsSignIn && signedIn.account.isEmpty() ->
+                settingsActivity.getString(R.string.save_sync_needs_sign_in)
+
+            signedIn.needsSignIn ->
+                settingsActivity.getString(R.string.save_sync_needs_sign_in_as, signedIn.account)
+
             signedIn.account.isEmpty() -> settingsActivity.getString(R.string.save_sync_signed_in)
+
             else -> settingsActivity.getString(R.string.save_sync_signed_in_as, signedIn.account)
         }
         fun serviceLine(service: SyncService): String = when {
@@ -1854,7 +1862,7 @@ class SettingsFragmentPresenter(
                     0,
                     {
                         if (!saveSyncBusy &&
-                            (signedIn == null || signedIn.service == SyncService.DROPBOX)
+                            account.canStartSignIn(signedIn, SyncService.DROPBOX)
                         ) {
                             startSaveSyncSignIn(account, SyncService.DROPBOX)
                         }
@@ -1870,7 +1878,7 @@ class SettingsFragmentPresenter(
                     0,
                     {
                         if (!saveSyncBusy &&
-                            (signedIn == null || signedIn.service == SyncService.GOOGLE_DRIVE)
+                            account.canStartSignIn(signedIn, SyncService.GOOGLE_DRIVE)
                         ) {
                             startSaveSyncSignIn(account, SyncService.GOOGLE_DRIVE)
                         }
@@ -1886,7 +1894,7 @@ class SettingsFragmentPresenter(
                     0,
                     {
                         if (!saveSyncBusy &&
-                            (signedIn == null || signedIn.service == SyncService.NEXTCLOUD)
+                            account.canStartSignIn(signedIn, SyncService.NEXTCLOUD)
                         ) {
                             SaveSyncScreen.showNextcloudDialog(
                                 settingsActivity
@@ -1930,6 +1938,37 @@ class SettingsFragmentPresenter(
                         { note }
                     )
                 )
+            }
+        }
+        if (!saveSyncBusy && settingsActivity.consumeSaveSyncAutoSignIn()) {
+            when (val service = account.signInAgainService(signedIn)) {
+                SyncService.DROPBOX, SyncService.GOOGLE_DRIVE -> {
+                    settingsActivity.window?.decorView?.post {
+                        if (!saveSyncBusy &&
+                            !settingsActivity.isFinishing &&
+                            !settingsActivity.isDestroyed
+                        ) {
+                            startSaveSyncSignIn(account, service)
+                        }
+                    }
+                }
+
+                SyncService.NEXTCLOUD -> {
+                    settingsActivity.window?.decorView?.post {
+                        if (!saveSyncBusy &&
+                            !settingsActivity.isFinishing &&
+                            !settingsActivity.isDestroyed
+                        ) {
+                            SaveSyncScreen.showNextcloudDialog(
+                                settingsActivity
+                            ) { server, user, password ->
+                                startNextcloudSignIn(account, server, user, password)
+                            }
+                        }
+                    }
+                }
+
+                null -> Unit
             }
         }
     }

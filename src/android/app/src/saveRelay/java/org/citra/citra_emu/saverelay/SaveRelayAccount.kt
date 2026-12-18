@@ -80,7 +80,7 @@ class SaveRelayAccount(context: Context) : AccountRelay {
     override fun accountStatus(): String = safeRelay("status_failed") { relay.accountStatus() }
 
     override fun signInStart(service: String, openPage: (String) -> Unit): String = try {
-        mirrorSignIn.cancel(mirrorGen)
+        mirrorSignIn.cancelActive()
         gen = signIn.start(service, device = DEVICE) { url -> openPage(url) }
         OK
     } catch (e: LoopbackSignIn.StartException) {
@@ -110,7 +110,7 @@ class SaveRelayAccount(context: Context) : AccountRelay {
 
     override fun mirrorSignInFinish(): String = finishEnvelope(mirrorSignIn.await(mirrorGen))
 
-    override fun mirrorSignInCancel() = mirrorSignIn.cancel(mirrorGen)
+    override fun mirrorSignInCancel() = mirrorSignIn.cancelActive()
 
     override fun mirrorOff(): String = safeRelay("mirror_off_failed") { relay.mirrorOff() }
 
@@ -240,10 +240,15 @@ private class MirrorLoopbackSignIn(
             )
         }
         synchronized(lock) {
-            if (gen != generation) {
+            if (gen != generation || cancelled) {
                 try {
                     server.close()
                 } catch (_: Exception) {
+                }
+                if (gen == generation) {
+                    failed = "cancelled"
+                    finished = gen
+                    lock.notifyAll()
                 }
                 return gen
             }
@@ -288,6 +293,14 @@ private class MirrorLoopbackSignIn(
         }
     }
 
+    fun cancelActive() {
+        synchronized(lock) {
+            cancelled = true
+            closeWaiting()
+            lock.notifyAll()
+        }
+    }
+
     private fun closeWaiting() {
         try {
             waiting?.close()
@@ -300,7 +313,7 @@ private class MirrorLoopbackSignIn(
         var error: String? = try {
             serve(server, state, gen)
         } catch (e: Exception) {
-            if (synchronized(lock) { cancelled } || (e is SocketException && server.isClosed)) {
+            if (synchronized(lock) { cancelled }) {
                 "cancelled"
             } else {
                 "the sign-in stopped (${e.javaClass.simpleName})"
@@ -328,7 +341,12 @@ private class MirrorLoopbackSignIn(
             val remainingMs = ((deadline - System.nanoTime()) / 1_000_000L).toInt()
             if (remainingMs <= 0) throw SocketTimeoutException("sign-in timed out")
             server.soTimeout = remainingMs
-            val socket: Socket = server.accept()
+            val socket: Socket = try {
+                server.accept()
+            } catch (e: SocketException) {
+                if (server.isClosed) return "cancelled"
+                throw e
+            }
             try {
                 socket.soTimeout = REQUEST_TIMEOUT_MS
                 val input = socket.getInputStream()
@@ -369,7 +387,7 @@ private class MirrorLoopbackSignIn(
             } catch (_: SocketTimeoutException) {
                 // Wait for the next connection.
             } catch (e: SocketException) {
-                if (server.isClosed) throw e
+                if (synchronized(lock) { cancelled }) return "cancelled"
             } finally {
                 closeQuietly(socket)
             }

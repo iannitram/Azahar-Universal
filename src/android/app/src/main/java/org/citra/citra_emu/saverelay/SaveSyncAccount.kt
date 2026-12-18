@@ -452,6 +452,7 @@ class SaveSyncAccount(
             if (trimmedServer.isEmpty()) return Words.NEXTCLOUD_SERVER_EMPTY
             if (user.trim().isEmpty()) return Words.NEXTCLOUD_USER_EMPTY
             if (user.contains('\n') || user.contains('\r')) return Words.NEXTCLOUD_USER_EMPTY
+            if (user.contains(':')) return Words.NEXTCLOUD_USER_INVALID
             if (password.isBlank()) return Words.NEXTCLOUD_PASSWORD_EMPTY
             if (password.contains('\n') || password.contains('\r')) {
                 return Words.NEXTCLOUD_PASSWORD_MULTILINE
@@ -508,6 +509,7 @@ class SaveSyncAccount(
         const val MIRROR_REAUTH_NEEDED = "Sign in again to your second cloud."
         const val NEXTCLOUD_SERVER_EMPTY = "Enter your Nextcloud server address."
         const val NEXTCLOUD_USER_EMPTY = "Enter your Nextcloud user name."
+        const val NEXTCLOUD_USER_INVALID = "Enter a valid Nextcloud user name."
         const val NEXTCLOUD_PASSWORD_EMPTY = "Enter your Nextcloud app password."
         const val NEXTCLOUD_PASSWORD_MULTILINE = "The app password must be a single line."
         const val NEXTCLOUD_SERVER_INVALID = "Enter a valid Nextcloud server address."

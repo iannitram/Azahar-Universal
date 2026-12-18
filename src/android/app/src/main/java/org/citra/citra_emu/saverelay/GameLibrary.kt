@@ -58,7 +58,7 @@ interface GameLibraryClient {
 object NoOpGameLibraryClient : GameLibraryClient {
     private const val UNAVAILABLE =
         """{"ok":false,"error":{"code":"not_available","class":"fatal",""" +
-            """"message":"Game library is not available in this build."}}"""
+            """"message":"Game library is not available right now."}}"""
 
     override val isAvailable: Boolean = false
 
@@ -206,6 +206,9 @@ class GameLibraryController(
     private val fallbackClient: GameLibraryClient? = null,
     private val freeSpaceProvider: (File) -> Long? = { dir -> defaultFreeBytes(dir) }
 ) {
+    @Volatile
+    private var activeDownloadClient: GameLibraryClient? = null
+
     /** True when at least one game-library client is available in this build. */
     val isAvailable: Boolean
         get() = client.isAvailable || fallbackClient?.isAvailable == true
@@ -321,11 +324,9 @@ class GameLibraryController(
     /** Returns the latest download progress from the active client, or null when idle. */
     fun progress(): GameInstallProgress? {
         if (!isAvailable) return null
-        val raw = if (client.isAvailable) {
-            client.gameFilesProgress()
-        } else {
-            fallbackClient?.gameFilesProgress().orEmpty()
-        }
+        val active = activeDownloadClient?.takeIf { it.isAvailable }
+            ?: if (client.isAvailable) client else fallbackClient
+        val raw = active?.gameFilesProgress().orEmpty()
         return GameLibraryJson.parseProgress(raw)
     }
 
@@ -508,18 +509,24 @@ class GameLibraryController(
         destDir: String,
         stateDir: String
     ): GameFilesDownloadAnswer {
-        val first = GameLibraryJson.parseDownload(
-            preferred.gameFilesDownload(appId, destDir, stateDir)
-        )
-        if (first.ok || !shouldFailover(first.errorCode, first.errorClass)) {
-            return first
+        activeDownloadClient = preferred
+        return try {
+            val first = GameLibraryJson.parseDownload(
+                preferred.gameFilesDownload(appId, destDir, stateDir)
+            )
+            if (first.ok || !shouldFailover(first.errorCode, first.errorClass)) {
+                return first
+            }
+            val other = when {
+                preferred === client -> fallbackClient?.takeIf { it.isAvailable }
+                client.isAvailable -> client
+                else -> null
+            } ?: return first
+            activeDownloadClient = other
+            GameLibraryJson.parseDownload(other.gameFilesDownload(appId, destDir, stateDir))
+        } finally {
+            activeDownloadClient = null
         }
-        val other = when {
-            preferred === client -> fallbackClient?.takeIf { it.isAvailable }
-            client.isAvailable -> client
-            else -> null
-        } ?: return first
-        return GameLibraryJson.parseDownload(other.gameFilesDownload(appId, destDir, stateDir))
     }
 
     companion object {
@@ -700,7 +707,7 @@ class GameLibraryViewModel(
 
 /** Plain-word notices and size formatting for the Game Library (no technical jargon). */
 object GameLibraryWords {
-    const val NOT_AVAILABLE = "Game library is not available in this build."
+    const val NOT_AVAILABLE = "Game library is not available right now."
     const val INVALID_APP_ID = "This game cannot be installed because its ID is not valid."
     const val PROTECTED_PATH = "Refused to touch a save folder. Your saves are untouched."
     const val DOWNLOAD_CANCELLED = "Download paused. Tap Resume to continue."

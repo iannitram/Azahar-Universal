@@ -409,6 +409,67 @@ class GameLibraryTest {
     }
 
     @Test
+    fun removeRejectsInvalidAppIdInControllerAndViewModel() {
+        val gamesRoot = tempFolder.newFolder("games-invalid")
+        val stateRoot = tempFolder.newFolder("state-invalid")
+        val nonGameDir = File(gamesRoot, "other-folder").apply { mkdirs() }
+        val keepFile = File(nonGameDir, "keep.txt").apply { writeText("keep") }
+
+        val controller = GameLibraryController(FakeGameLibraryClient())
+        val directResult = controller.remove(nonGameDir, allowedRoot = gamesRoot)
+        assertEquals(GameRemoveResult.Refused(GameLibraryWords.INVALID_APP_ID), directResult)
+        assertTrue(keepFile.isFile)
+
+        val viewModel = GameLibraryViewModel(controller, gamesRoot, stateRoot)
+        val traversalResult = viewModel.remove("../escape")
+        assertEquals(GameRemoveResult.Refused(GameLibraryWords.INVALID_APP_ID), traversalResult)
+        val nonGameResult = viewModel.remove("other-folder")
+        assertEquals(GameRemoveResult.Refused(GameLibraryWords.INVALID_APP_ID), nonGameResult)
+        assertTrue(keepFile.isFile)
+    }
+
+    @Test
+    fun installAndRemoveRejectProtectedSavePaths() {
+        val baseDir = tempFolder.newFolder("azahar-protected")
+        val gamesRoot = File(baseDir, "games").apply { mkdirs() }
+        val stateDir = File(baseDir, "state/3ds-test-title-a").apply { mkdirs() }
+        val sdmcDir = File(baseDir, "sdmc/Nintendo 3DS/title").apply { mkdirs() }
+        val extdataDir = File(baseDir, "extdata/3ds-test-title-a").apply { mkdirs() }
+        val nestedDir = File(gamesRoot, "3ds-test-title-a").apply { mkdirs() }
+        val nestedSdmc = File(nestedDir, "sdmc").apply { mkdirs() }
+
+        val client = FakeGameLibraryClient()
+        val controller = GameLibraryController(client)
+
+        val installResult = controller.install("3ds-test-title-a", sdmcDir, stateDir)
+        assertTrue(installResult is GameInstallResult.Failed)
+        val failed = installResult as GameInstallResult.Failed
+        assertEquals(GameLibraryController.ERROR_PROTECTED_PATH, failed.code)
+        assertEquals(GameLibraryWords.PROTECTED_PATH, failed.message)
+        assertEquals(0, client.downloadCalls)
+
+        val extdataRemove = controller.remove(extdataDir)
+        assertEquals(GameRemoveResult.Refused(GameLibraryWords.PROTECTED_PATH), extdataRemove)
+        assertTrue(extdataDir.isDirectory)
+
+        val nestedRemove = controller.remove(nestedDir, allowedRoot = gamesRoot)
+        assertEquals(GameRemoveResult.Refused(GameLibraryWords.PROTECTED_PATH), nestedRemove)
+        assertTrue(nestedSdmc.isDirectory)
+    }
+
+    @Test
+    fun errorMessageNeverLeaksRawBackendMessage() {
+        val raw = "internal-stacktrace-token-9999"
+        val unknown = GameLibraryWords.errorMessage("unmapped_code", "fatal", raw)
+        assertEquals("The download did not finish. Try again.", unknown)
+        assertFalse(unknown.contains(raw))
+
+        val nullCode = GameLibraryWords.errorMessage(null, null, raw)
+        assertEquals("The download did not finish. Try again.", nullCode)
+        assertFalse(nullCode.contains(raw))
+    }
+
+    @Test
     fun viewModelHandlesUnavailableBuildCleanly() {
         val gamesRoot = tempFolder.newFolder("games-noop")
         val stateRoot = tempFolder.newFolder("state-noop")

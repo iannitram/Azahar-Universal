@@ -57,6 +57,10 @@
     <string name="save_sync_last_step">Last step</string>
     <string name="save_sync_signing_in">Signing in…</string>
     <string name="save_sync_sign_in">Sign in</string>
+    <string name="save_sync_sign_in_again">Sign in again</string>
+    <string name="save_sync_needs_sign_in">Sign in again</string>
+    <string name="save_sync_needs_sign_in_as">Sign in again (%1$s)</string>
+    <string name="sync_this_game">Sync this game</string>
     <string name="save_sync_nextcloud_instructions">Enter your Nextcloud server address, user name, and an app password made in Nextcloud\'s security settings.</string>
     <string name="save_sync_nextcloud_server_hint">Server address (https://…)</string>
     <string name="save_sync_nextcloud_user_hint">User name</string>

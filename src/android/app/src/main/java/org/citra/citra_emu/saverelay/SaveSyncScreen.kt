@@ -11,11 +11,12 @@ import android.content.DialogInterface
 import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
+import android.text.Editable
 import android.text.InputType
+import android.text.TextWatcher
 import android.text.method.PasswordTransformationMethod
 import android.view.View
 import android.view.inputmethod.EditorInfo
-import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -25,6 +26,8 @@ import androidx.browser.customtabs.CustomTabsClient
 import androidx.browser.customtabs.CustomTabsIntent
 import com.google.android.material.color.MaterialColors
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.textfield.TextInputEditText
+import com.google.android.material.textfield.TextInputLayout
 import java.lang.ref.WeakReference
 import java.util.Locale
 import org.citra.citra_emu.R
@@ -155,28 +158,6 @@ object SaveSyncScreen {
                 )
             )
         }
-        val serverInput = EditText(activity).apply {
-            setHint(R.string.save_sync_nextcloud_server_hint)
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
-            imeOptions = EditorInfo.IME_ACTION_NEXT
-            minHeight = minTouch
-            isSingleLine = true
-        }
-        val userInput = EditText(activity).apply {
-            setHint(R.string.save_sync_nextcloud_user_hint)
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-            imeOptions = EditorInfo.IME_ACTION_NEXT
-            minHeight = minTouch
-            isSingleLine = true
-        }
-        val passwordInput = EditText(activity).apply {
-            setHint(R.string.save_sync_nextcloud_password_hint)
-            isSingleLine = true
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            imeOptions = EditorInfo.IME_ACTION_DONE
-            minHeight = minTouch
-            transformationMethod = PasswordTransformationMethod.getInstance()
-        }
         val errorView = TextView(activity).apply {
             visibility = View.GONE
             setPadding(0, gap, 0, 0)
@@ -189,11 +170,73 @@ object SaveSyncScreen {
             )
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
+        val clearError = object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) =
+                Unit
+
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) =
+                Unit
+
+            override fun afterTextChanged(s: Editable?) {
+                if (errorView.visibility == View.VISIBLE) {
+                    errorView.visibility = View.GONE
+                }
+            }
+        }
+        fun outlinedField(
+            hintRes: Int,
+            inputTypeValue: Int,
+            imeOptionValue: Int,
+            isPassword: Boolean = false
+        ): Pair<TextInputLayout, TextInputEditText> {
+            val layout = TextInputLayout(
+                activity,
+                null,
+                com.google.android.material.R.attr.textInputOutlinedStyle
+            ).apply {
+                hint = activity.getString(hintRes)
+                if (isPassword) {
+                    endIconMode = TextInputLayout.END_ICON_PASSWORD_TOGGLE
+                }
+            }
+            val edit = TextInputEditText(layout.context).apply {
+                inputType = inputTypeValue
+                imeOptions = imeOptionValue
+                minHeight = minTouch
+                isSingleLine = true
+                if (isPassword) {
+                    transformationMethod = PasswordTransformationMethod.getInstance()
+                }
+                addTextChangedListener(clearError)
+            }
+            layout.addView(edit)
+            return layout to edit
+        }
+        val (serverLayout, serverInput) = outlinedField(
+            R.string.save_sync_nextcloud_server_hint,
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI,
+            EditorInfo.IME_ACTION_NEXT
+        )
+        val (userLayout, userInput) = outlinedField(
+            R.string.save_sync_nextcloud_user_hint,
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS,
+            EditorInfo.IME_ACTION_NEXT
+        )
+        val (passwordLayout, passwordInput) = outlinedField(
+            R.string.save_sync_nextcloud_password_hint,
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD,
+            EditorInfo.IME_ACTION_DONE,
+            isPassword = true
+        )
+        fun fieldLp(): LinearLayout.LayoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = gap }
 
         container.addView(instructions)
-        container.addView(serverInput)
-        container.addView(userInput)
-        container.addView(passwordInput)
+        container.addView(serverLayout, fieldLp())
+        container.addView(userLayout, fieldLp())
+        container.addView(passwordLayout, fieldLp())
         container.addView(errorView)
 
         val scroll = ScrollView(activity).apply { addView(container) }

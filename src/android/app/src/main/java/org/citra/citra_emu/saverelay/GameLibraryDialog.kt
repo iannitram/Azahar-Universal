@@ -261,7 +261,11 @@ object GameLibraryDialog {
                     progressBar.progress = permille
                 }
                 val cancelLabel = activity.getString(R.string.game_library_action_cancel)
-                cancelButton.contentDescription = "$cancelLabel $title"
+                cancelButton.contentDescription = activity.getString(
+                    R.string.game_library_action_for_game,
+                    cancelLabel,
+                    title
+                )
                 cancelButton.visibility = View.VISIBLE
             }
 
@@ -323,7 +327,10 @@ object GameLibraryDialog {
                 ui.entries.forEachIndexed { index, entry ->
                     if (index > 0) {
                         listContainer.addView(
-                            View(activity).apply { setBackgroundColor(dividerColor) },
+                            View(activity).apply {
+                                setBackgroundColor(dividerColor)
+                                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                            },
                             LinearLayout.LayoutParams(
                                 LinearLayout.LayoutParams.MATCH_PARENT,
                                 dividerHeight
@@ -386,7 +393,9 @@ object GameLibraryDialog {
                         } catch (_: Exception) {
                             viewModel.state.copy(
                                 isLoading = false,
-                                lastError = appContext.getString(R.string.game_library_error_generic)
+                                lastError = appContext.getString(
+                                    R.string.game_library_error_generic
+                                )
                             )
                         }
                         activity.runOnUiThread { render(updated) }
@@ -648,7 +657,12 @@ object GameLibraryDialog {
             val label = activity.getString(labelRes)
             val installBtn = MaterialButton(activity).apply {
                 text = label
-                contentDescription = "$label ${entry.title}"
+                contentDescription = activity.getString(
+                    R.string.game_library_action_for_game,
+                    label,
+                    entry.title
+                )
+                maxLines = 2
                 minHeight = minTouch
                 isEnabled = !busy
                 setOnClickListener { onInstall() }
@@ -672,7 +686,12 @@ object GameLibraryDialog {
                 com.google.android.material.R.attr.materialButtonOutlinedStyle
             ).apply {
                 text = label
-                contentDescription = "$label ${entry.title}"
+                contentDescription = activity.getString(
+                    R.string.game_library_action_for_game,
+                    label,
+                    entry.title
+                )
+                maxLines = 2
                 minHeight = minTouch
                 isEnabled = !busy
                 setOnClickListener { onRemove() }

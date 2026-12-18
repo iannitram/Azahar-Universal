@@ -55,6 +55,12 @@
     <string name="save_sync_sign_out">Sign out</string>
     <string name="save_sync_sign_out_description">Your saves on this tablet stay as they are.</string>
     <string name="save_sync_last_step">Last step</string>
+    <string name="save_sync_signing_in">Signing in…</string>
+    <string name="save_sync_sign_in">Sign in</string>
+    <string name="save_sync_nextcloud_instructions">Enter your Nextcloud server address, user name, and an app password made in Nextcloud\'s security settings.</string>
+    <string name="save_sync_nextcloud_server_hint">Server address (https://…)</string>
+    <string name="save_sync_nextcloud_user_hint">User name</string>
+    <string name="save_sync_nextcloud_password_hint">App password</string>
     <string name="web_api_url">Web API URL</string>
     <string name="web_api_url_description">Web API URL for public room functionality</string>
     <string name="network_token">Network Token</string>

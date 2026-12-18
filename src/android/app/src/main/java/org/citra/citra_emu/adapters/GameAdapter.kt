@@ -60,6 +60,8 @@ import org.citra.citra_emu.fragments.IndeterminateProgressDialogFragment
 import org.citra.citra_emu.model.Game
 import org.citra.citra_emu.saverelay.BackupsMenu
 import org.citra.citra_emu.saverelay.SaveSync
+import org.citra.citra_emu.saverelay.SyncNowMenu
+import org.citra.citra_emu.saverelay.Words
 import org.citra.citra_emu.utils.BuildUtil
 import org.citra.citra_emu.utils.FileUtil
 import org.citra.citra_emu.utils.GameIconUtils
@@ -748,6 +750,14 @@ class GameAdapter(
             dialog.show()
         }
 
+        val syncNowButton = bottomSheetView.findViewById<MaterialButton>(R.id.about_game_sync_now)
+        syncNowButton.visibility =
+            if (SaveSync.canSyncNow(context, game)) View.VISIBLE else View.GONE
+        syncNowButton.setOnClickListener {
+            bottomSheetDialog.dismiss()
+            SyncNowMenu.run(context, game)
+        }
+
         val backupsButton = bottomSheetView.findViewById<MaterialButton>(R.id.about_game_backups)
         backupsButton.visibility =
             if (SaveSync.canShowBackups(context, game)) View.VISIBLE else View.GONE
@@ -757,14 +767,29 @@ class GameAdapter(
         }
 
         val syncSwitch = bottomSheetView.findViewById<MaterialSwitch>(R.id.about_game_sync_switch)
-        if (SaveSync.canSyncGame(context, game)) {
+        val syncSkipped = bottomSheetView.findViewById<TextView>(R.id.about_game_sync_skipped)
+        val skippedReason = if (SaveSync.isSignedIn(context)) SaveSync.skipReason(game) else null
+        if (skippedReason != null) {
+            syncSwitch.visibility = View.GONE
+            syncSkipped.visibility = View.VISIBLE
+            syncSkipped.text =
+                Words.skippedUnsafeTitle(game.title, skippedReason)
+        } else if (SaveSync.canSyncGame(context, game)) {
+            syncSkipped.visibility = View.GONE
             syncSwitch.visibility = View.VISIBLE
             syncSwitch.isChecked = SaveSync.isGameSyncEnabled(context, game)
-            syncSwitch.setOnCheckedChangeListener { _, isChecked ->
+            syncSwitch.setOnCheckedChangeListener { buttonView, isChecked ->
                 SaveSync.setGameSyncEnabled(context, game, isChecked)
+                syncNowButton.visibility = if (isChecked) View.VISIBLE else View.GONE
+                if (isChecked) {
+                    buttonView.announceForAccessibility(
+                        context.getString(R.string.save_sync_now_available)
+                    )
+                }
             }
         } else {
             syncSwitch.visibility = View.GONE
+            syncSkipped.visibility = View.GONE
         }
 
         val bottomSheetBehavior = bottomSheetDialog.getBehavior()

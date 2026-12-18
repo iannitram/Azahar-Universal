@@ -117,7 +117,10 @@ class SyncEngine(
         pushWaitingFile(title).delete()
     }
 
-    /** Written when a checkpoint fails; the next launch shows its notice and removes it (#12). */
+    /**
+     * Written when a checkpoint fails; cleared by a later push or shown and removed at launch
+     * (#12, #55).
+     */
     fun checkpointFailedFile(title: SyncTitle): File = File(titleDir(title), "checkpoint-failed")
 
     /**
@@ -128,26 +131,34 @@ class SyncEngine(
      */
     fun launch(title: SyncTitle, ui: SyncPrompter): LaunchResult {
         // A failed background checkpoint left a flag. Its notice is decided after this launch's
-        // own sync, because that sync may already have uploaded the change (#44).
+        // own sync, because that sync may already have uploaded the change (#44, #55). The flag
+        // stays on disk until a notice is decided so a throw, process kill or unreadable folder
+        // never drops the reminder.
         val failedFlag = checkpointFailedFile(title)
         val checkpointFailed = failedFlag.isFile
-        if (checkpointFailed) failedFlag.delete()
-        val result = syncAtLaunch(title, ui)
-        if (checkpointFailed) {
-            when (result.outcome) {
+        var pushed = false
+        val result = syncAtLaunch(title, ui) { pushed = true }
+        if (checkpointFailed && result.outcome != "unreadable") {
+            when {
                 // The launch's own pull or push found or put this device's save on the service.
-                "pushed", "noop", "adopted" -> ui.notice(Words.checkpointUploaded(title.name))
+                pushed || result.outcome in setOf("pushed", "noop", "adopted") ->
+                    ui.notice(Words.checkpointUploaded(title.name))
 
                 // The service's copy replaced this one; the conflict notices already said so.
-                "pulled", "first_sync" -> Unit
+                result.outcome in setOf("pulled", "first_sync") -> Unit
 
                 else -> ui.notice(Words.checkpointFailed(title.name))
             }
+            failedFlag.delete()
         }
         return result
     }
 
-    private fun syncAtLaunch(title: SyncTitle, ui: SyncPrompter): LaunchResult {
+    private fun syncAtLaunch(
+        title: SyncTitle,
+        ui: SyncPrompter,
+        onPushed: () -> Unit = {}
+    ): LaunchResult {
         try {
             tidy(title)
         } catch (e: Exception) {
@@ -161,6 +172,7 @@ class SyncEngine(
             val first = push(title, checkpoint = false)
             log("push first: ${first.outcome}")
             if (first.outcome == "not_set_up") return inert()
+            if (first.done) onPushed()
         }
 
         if (!AzaharLayout.hasMetadata(fs, title.titleId)) return notStartedYet(title, ui)
@@ -264,7 +276,9 @@ class SyncEngine(
     /** After the game stopped: the push that clears the mark (M3, M4). */
     fun quit(title: SyncTitle): PushResult {
         markPushWaiting(title)
-        return push(title, checkpoint = false)
+        val result = push(title, checkpoint = false)
+        if (result.done) checkpointFailedFile(title).delete()
+        return result
     }
 
     /**

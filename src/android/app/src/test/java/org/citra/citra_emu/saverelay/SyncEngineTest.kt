@@ -224,6 +224,194 @@ class SyncEngineTest {
         engine.launch(title, ui)
         assertTrue(ui.notices.contains(Words.checkpointFailed(title.name)))
         assertFalse(ui.notices.contains(Words.checkpointUploaded(title.name)))
+        assertFalse(engine.checkpointFailedFile(title).isFile)
+
+        // The flag was consumed: a second offline launch does not repeat the checkpoint notice.
+        val again = FakePrompter()
+        engine.launch(title, again)
+        assertEquals(listOf(Words.offline(title.name)), again.notices)
+    }
+
+    @Test
+    fun aFailedCheckpointGivesNoNoticeWhenPulledOrFirstSyncReplacesIt() {
+        // Pulled: server moved ahead while local stayed unchanged since last sync.
+        consoleHasPushed()
+        bootedOnce()
+        engine.launch(title, FakePrompter())
+        relay.failWith = "io"
+        assertFalse(engine.checkpoint(title).done)
+        relay.failWith = null
+        service.pushFrom(
+            "console",
+            mapOf(
+                "savedata/main" to "console rev 2".toByteArray(),
+                "extdata/0000f0e1/a.dat" to consoleExt
+            )
+        )
+        val pulledUi = FakePrompter()
+        val pulled = engine.launch(title, pulledUi)
+        assertEquals("pulled", pulled.outcome)
+        assertTrue(pulledUi.notices.isEmpty())
+        assertFalse(engine.checkpointFailedFile(title).isFile)
+
+        // First sync: no prior sync history on this relay, server copy wins.
+        val firstRelay = FakeRelay(service)
+        val firstEngine = SyncEngine(firstRelay, fs, work)
+        put("$save/main", freshSave)
+        firstRelay.failWith = "io"
+        assertFalse(firstEngine.checkpoint(title).done)
+        firstRelay.failWith = null
+        val firstUi = FakePrompter()
+        val first = firstEngine.launch(title, firstUi)
+        assertEquals("first_sync", first.outcome)
+        assertEquals(listOf(Words.firstSync(title.name, "console")), firstUi.notices)
+        assertFalse(firstEngine.checkpointFailedFile(title).isFile)
+    }
+
+    @Test
+    fun aFailedCheckpointMapsNoopAndAdoptedToCheckpointUploaded() {
+        // Noop: local matches the revision this device already synced.
+        consoleHasPushed()
+        bootedOnce()
+        engine.launch(title, FakePrompter())
+        relay.failWith = "io"
+        assertFalse(engine.checkpoint(title).done)
+        relay.failWith = null
+        val noopUi = FakePrompter()
+        val noop = engine.launch(title, noopUi)
+        assertEquals("noop", noop.outcome)
+        assertEquals(listOf(Words.checkpointUploaded(title.name)), noopUi.notices)
+        assertFalse(engine.checkpointFailedFile(title).isFile)
+
+        // Adopted: no prior sync history, but local bytes already match the service.
+        val freshRelay = FakeRelay(service)
+        val freshEngine = SyncEngine(freshRelay, fs, work)
+        freshRelay.failWith = "io"
+        assertFalse(freshEngine.checkpoint(title).done)
+        freshRelay.failWith = null
+        val adoptedUi = FakePrompter()
+        val adopted = freshEngine.launch(title, adoptedUi)
+        assertEquals("adopted", adopted.outcome)
+        assertEquals(listOf(Words.checkpointUploaded(title.name)), adoptedUi.notices)
+        assertFalse(freshEngine.checkpointFailedFile(title).isFile)
+    }
+
+    @Test
+    fun aFailedCheckpointFlagIsRetainedOnUnreadableLaunchOrThrow() {
+        consoleHasPushed()
+        bootedOnce()
+        engine.launch(title, FakePrompter())
+        put("$save/main", "before a failed switch".toByteArray())
+        relay.failWith = "io"
+        assertFalse(engine.checkpoint(title).done)
+        assertTrue(engine.checkpointFailedFile(title).isFile)
+        relay.failWith = null
+
+        // Unreadable folder: flag stays on disk so the reminder is not lost.
+        val unreadableFs = object : SaveFs by fs {
+            override fun exists(path: String): Boolean = throw IllegalStateException("unreadable")
+        }
+        val unreadableUi = FakePrompter()
+        val unreadable = SyncEngine(relay, unreadableFs, work).launch(title, unreadableUi)
+        assertEquals("unreadable", unreadable.outcome)
+        assertEquals(listOf(Words.couldNotRead(title.name)), unreadableUi.notices)
+        assertTrue(engine.checkpointFailedFile(title).isFile)
+
+        // Escaping exception mid-launch: flag still stays on disk.
+        val throwingUi = object : SyncPrompter {
+            override fun progress(text: String) = throw IllegalStateException("aborted")
+
+            override fun notice(text: String) = Unit
+
+            override fun askHeld(gameName: String, device: String, since: String) =
+                HeldChoice.CANCEL
+
+            override fun askConflict(
+                gameName: String,
+                server: RelaySide?,
+                local: RelaySide?
+            ) = ConflictChoice.CANCEL
+        }
+        val thrown = try {
+            engine.launch(title, throwingUi)
+            null
+        } catch (e: IllegalStateException) {
+            e
+        }
+        assertEquals("aborted", thrown?.message)
+        assertTrue(engine.checkpointFailedFile(title).isFile)
+
+        // Once launch runs cleanly, the retained flag is noticed and removed.
+        val nextUi = FakePrompter()
+        val next = engine.launch(title, nextUi)
+        assertEquals("pushed", next.outcome)
+        assertEquals(listOf(Words.checkpointUploaded(title.name)), nextUi.notices)
+        assertFalse(engine.checkpointFailedFile(title).isFile)
+    }
+
+    @Test
+    fun aLaunchThatPushedThenFailedToPullShowsCheckpointUploaded() {
+        consoleHasPushed()
+        bootedOnce()
+        engine.launch(title, FakePrompter())
+        put("$save/main", "played before offline exit".toByteArray())
+        relay.failWith = "io"
+        assertFalse(engine.checkpoint(title).done)
+        relay.failWith = null
+        service.reachable = false
+        assertFalse(engine.quit(title).done)
+        assertTrue(engine.pushWaiting(title))
+        assertTrue(engine.checkpointFailedFile(title).isFile)
+
+        // Connection returns for the push-first step, then drops before the pull.
+        service.reachable = true
+        val offlineAfterPush = object : RelayClient by relay {
+            override fun pull(manifestJson: String, savesDir: String, resolve: String?): String {
+                service.reachable = false
+                return relay.pull(manifestJson, savesDir, resolve)
+            }
+        }
+        val ui = FakePrompter()
+        val launch = SyncEngine(offlineAfterPush, fs, work).launch(title, ui)
+
+        assertEquals("offline", launch.outcome)
+        assertArrayEquals(
+            "played before offline exit".toByteArray(),
+            service.current!!.files["savedata/main"]
+        )
+        assertTrue(ui.notices.contains(Words.checkpointUploaded(title.name)))
+        assertFalse(ui.notices.contains(Words.checkpointFailed(title.name)))
+        assertFalse(engine.checkpointFailedFile(title).isFile)
+    }
+
+    @Test
+    fun quitDeletesTheCheckpointFailedFlagAfterASuccessfulPush() {
+        consoleHasPushed()
+        bootedOnce()
+        engine.launch(title, FakePrompter())
+        put("$save/main", "played after failed checkpoint".toByteArray())
+        relay.failWith = "io"
+        assertFalse(engine.checkpoint(title).done)
+        assertTrue(engine.checkpointFailedFile(title).isFile)
+
+        // A deferred quit push keeps the flag.
+        relay.failWith = null
+        service.reachable = false
+        assertFalse(engine.quit(title).done)
+        assertTrue(engine.checkpointFailedFile(title).isFile)
+
+        // A successful quit push deletes the flag so a later offline launch shows no stale notice.
+        service.reachable = true
+        val quit = engine.quit(title)
+        assertTrue(quit.done)
+        assertEquals("pushed", quit.outcome)
+        assertFalse(engine.checkpointFailedFile(title).isFile)
+
+        service.reachable = false
+        val ui = FakePrompter()
+        val launch = engine.launch(title, ui)
+        assertEquals("offline", launch.outcome)
+        assertEquals(listOf(Words.offline(title.name)), ui.notices)
     }
 
     @Test

@@ -1813,8 +1813,11 @@ class SettingsFragmentPresenter(
         }
     }
 
-    /** The Save sync screen (#27): a sign-in is waiting for the browser. */
+    /** The Save sync screen (#27, #28, #29): a sign-in is waiting for the browser or server. */
     private var saveSyncBusy = false
+
+    /** Which service is currently signing in, so only its row shows the waiting message. */
+    private var saveSyncBusyService: SyncService? = null
 
     /** The last sign-in or sign-out's plain-words note, shown until the next step. */
     private var saveSyncNote: String? = null
@@ -1828,9 +1831,18 @@ class SettingsFragmentPresenter(
             signedIn.account.isEmpty() -> settingsActivity.getString(R.string.save_sync_signed_in)
             else -> settingsActivity.getString(R.string.save_sync_signed_in_as, signedIn.account)
         }
-        val dropboxLine = when {
-            saveSyncBusy -> settingsActivity.getString(R.string.save_sync_waiting)
-            signedIn?.service == SyncService.DROPBOX -> accountLine
+        fun serviceLine(service: SyncService): String = when {
+            saveSyncBusy && saveSyncBusyService == service -> {
+                val waitingRes = if (service == SyncService.NEXTCLOUD) {
+                    R.string.save_sync_signing_in
+                } else {
+                    R.string.save_sync_waiting
+                }
+                settingsActivity.getString(waitingRes)
+            }
+
+            signedIn?.service == service -> accountLine
+
             else -> settingsActivity.getString(R.string.save_sync_not_signed_in)
         }
         sl.apply {
@@ -1841,11 +1853,13 @@ class SettingsFragmentPresenter(
                     false,
                     0,
                     {
-                        if (signedIn == null && !saveSyncBusy) {
+                        if (!saveSyncBusy &&
+                            (signedIn == null || signedIn.service == SyncService.DROPBOX)
+                        ) {
                             startSaveSyncSignIn(account, SyncService.DROPBOX)
                         }
                     },
-                    { dropboxLine }
+                    { serviceLine(SyncService.DROPBOX) }
                 )
             )
             add(
@@ -1854,12 +1868,15 @@ class SettingsFragmentPresenter(
                     0,
                     false,
                     0,
-                    {},
-                    { settingsActivity.getString(R.string.save_sync_not_available) }
-                ).apply {
-                    isEnabled = false
-                    disabledMessage = R.string.save_sync_not_available
-                }
+                    {
+                        if (!saveSyncBusy &&
+                            (signedIn == null || signedIn.service == SyncService.GOOGLE_DRIVE)
+                        ) {
+                            startSaveSyncSignIn(account, SyncService.GOOGLE_DRIVE)
+                        }
+                    },
+                    { serviceLine(SyncService.GOOGLE_DRIVE) }
+                )
             )
             add(
                 RunnableSetting(
@@ -1867,14 +1884,21 @@ class SettingsFragmentPresenter(
                     0,
                     false,
                     0,
-                    {},
-                    { settingsActivity.getString(R.string.save_sync_not_available) }
-                ).apply {
-                    isEnabled = false
-                    disabledMessage = R.string.save_sync_not_available
-                }
+                    {
+                        if (!saveSyncBusy &&
+                            (signedIn == null || signedIn.service == SyncService.NEXTCLOUD)
+                        ) {
+                            SaveSyncScreen.showNextcloudDialog(
+                                settingsActivity
+                            ) { server, user, password ->
+                                startNextcloudSignIn(account, server, user, password)
+                            }
+                        }
+                    },
+                    { serviceLine(SyncService.NEXTCLOUD) }
+                )
             )
-            if (saveSyncBusy) {
+            if (saveSyncBusy && saveSyncBusyService != SyncService.NEXTCLOUD) {
                 add(
                     RunnableSetting(
                         R.string.save_sync_cancel_sign_in,
@@ -1884,7 +1908,7 @@ class SettingsFragmentPresenter(
                         { account.cancelSignIn() }
                     )
                 )
-            } else if (signedIn != null) {
+            } else if (!saveSyncBusy && signedIn != null) {
                 add(
                     RunnableSetting(
                         R.string.save_sync_sign_out,
@@ -1912,6 +1936,7 @@ class SettingsFragmentPresenter(
 
     private fun startSaveSyncSignIn(account: SaveSyncAccount, service: SyncService) {
         saveSyncBusy = true
+        saveSyncBusyService = service
         saveSyncNote = null
         loadSettingsList()
         SaveSyncScreen.run(
@@ -1925,6 +1950,28 @@ class SettingsFragmentPresenter(
             }
         ) { screen ->
             saveSyncBusy = false
+            saveSyncBusyService = null
+            saveSyncNote = screen.note
+            loadSettingsList()
+        }
+    }
+
+    private fun startNextcloudSignIn(
+        account: SaveSyncAccount,
+        server: String,
+        user: String,
+        password: String
+    ) {
+        saveSyncBusy = true
+        saveSyncBusyService = SyncService.NEXTCLOUD
+        saveSyncNote = null
+        loadSettingsList()
+        SaveSyncScreen.run(
+            settingsActivity,
+            { account.signInNextcloud(server, user, password) }
+        ) { screen ->
+            saveSyncBusy = false
+            saveSyncBusyService = null
             saveSyncNote = screen.note
             loadSettingsList()
         }

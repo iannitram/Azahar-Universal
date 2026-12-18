@@ -65,6 +65,16 @@
     <string name="save_sync_nextcloud_server_hint">Server address (https://…)</string>
     <string name="save_sync_nextcloud_user_hint">User name</string>
     <string name="save_sync_nextcloud_password_hint">App password</string>
+    <string name="save_sync_second_cloud">Second cloud</string>
+    <string name="save_sync_second_cloud_description">Keep a second copy of your saves on another cloud.</string>
+    <string name="save_sync_add_google_drive">Add Google Drive</string>
+    <string name="save_sync_add_dropbox">Add Dropbox</string>
+    <string name="save_sync_mirror_checking">Checking second cloud…</string>
+    <string name="save_sync_mirror_sync_now">Sync now</string>
+    <string name="save_sync_mirror_sync_now_description">Catch up your second cloud now.</string>
+    <string name="save_sync_mirror_syncing">Syncing both clouds…</string>
+    <string name="save_sync_mirror_remove">Remove</string>
+    <string name="save_sync_mirror_remove_description">Stop syncing to your second cloud. Your saves stay untouched.</string>
     <string name="web_api_url">Web API URL</string>
     <string name="web_api_url_description">Web API URL for public room functionality</string>
     <string name="network_token">Network Token</string>

@@ -12,6 +12,7 @@ import androidx.core.net.toUri
 import androidx.core.os.BundleCompat
 import androidx.preference.PreferenceManager
 import java.io.File
+import java.util.Locale
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.citra.citra_emu.CitraApplication
@@ -113,7 +114,7 @@ object GameHelper {
             }
             if (child.isDirectory) {
                 addLocalGamesRecursive(games, seenPaths, child, depth - 1)
-            } else if (Game.extensions.contains(child.extension.lowercase())) {
+            } else if (Game.extensions.contains(child.extension.lowercase(Locale.ROOT))) {
                 val nativeKey = "!" + child.absolutePath
                 if (seenPaths.add(nativeKey)) {
                     val game = getGame(

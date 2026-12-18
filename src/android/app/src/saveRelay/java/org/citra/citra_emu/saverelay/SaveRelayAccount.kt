@@ -46,6 +46,10 @@ import org.saverelay.SaveRelay
 class SaveRelayAccount(context: Context) : AccountRelay {
     private val relay = SaveRelayLink.shared(context)
 
+    init {
+        check(relay.isReady) { "SaveRelay not ready" }
+    }
+
     private val returnLink =
         "intent://signed-in#Intent;scheme=${SignInReturnActivity.SCHEME};" +
             "package=${BuildConfig.APPLICATION_ID};end"

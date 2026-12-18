@@ -489,6 +489,48 @@ class GameLibraryTest {
         assertEquals(GameLibraryWords.NOT_AVAILABLE, viewModel.state.lastError)
     }
 
+    @Test
+    fun progressPollsActiveFailoverClientDuringFallbackDownload() {
+        val gamesRoot = tempFolder.newFolder("games-failover-progress")
+        val stateRoot = tempFolder.newFolder("state-failover-progress")
+        val appId = "3ds-test-failover-prog"
+        val destDir = GameLibraryController.gameInstallDir(gamesRoot, appId)
+        val stateDir = GameLibraryController.gameStateDir(stateRoot, appId)
+        val primary = FakeGameLibraryClient()
+        val secondary = FakeGameLibraryClient()
+        primary.planResponses[appId] = planEnvelope(
+            appId = appId,
+            bytesTotal = 1000L,
+            bytesToFetch = 1000L,
+            filesMissing = 1L
+        )
+        primary.downloadHandler = { _, _, _ ->
+            errorEnvelope("network", "retryable", "primary offline")
+        }
+        primary.progressResponse = """{"ok":true,"command":"game-files-progress","data":{""" +
+            """"app_id":"$appId","state":"running","files_done":0,"files_total":1,""" +
+            """"bytes_done":10,"bytes_total":1000,"current":"p.bin"}}"""
+        secondary.progressResponse = """{"ok":true,"command":"game-files-progress","data":{""" +
+            """"app_id":"$appId","state":"running","files_done":0,"files_total":1,""" +
+            """"bytes_done":500,"bytes_total":1000,"current":"s.bin"}}"""
+        var observedDuringFallback: GameInstallProgress? = null
+        val controller = GameLibraryController(
+            client = primary,
+            fallbackClient = secondary,
+            freeSpaceProvider = { 10_000_000L }
+        )
+        secondary.downloadHandler = { _, _, _ ->
+            observedDuringFallback = controller.progress()
+            downloadCompleteEnvelope(appId, filesTotal = 1L, bytesTotal = 1000L)
+        }
+
+        val result = controller.install(appId, destDir, stateDir)
+        assertTrue(result is GameInstallResult.Complete)
+        assertNotNull(observedDuringFallback)
+        assertEquals(500L, observedDuringFallback!!.bytesDone)
+        assertEquals("s.bin", observedDuringFallback!!.currentFile)
+    }
+
     private companion object {
         fun planEnvelope(
             appId: String,

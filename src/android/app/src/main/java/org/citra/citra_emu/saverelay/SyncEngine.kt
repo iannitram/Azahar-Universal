@@ -58,7 +58,8 @@ data class PushResult(
     val done: Boolean,
     val outcome: String,
     val mirrorPending: Boolean = false,
-    val notice: String? = null
+    val notice: String? = null,
+    val needsSignIn: Boolean = false
 )
 
 /**
@@ -203,8 +204,11 @@ class SyncEngine(
             if (!answer.ok) return failed(title, ui, answer)
             when (answer.action) {
                 "pulled" -> {
+                    val applied = apply(title, ui, firstSync, answer)
+                    if (!applied) {
+                        return LaunchResult(true, false, "write_failed")
+                    }
                     clearPushWaiting(title)
-                    apply(title, ui, firstSync, answer)
                     return LaunchResult(true, true, if (firstSync) "first_sync" else "pulled")
                 }
 
@@ -251,6 +255,9 @@ class SyncEngine(
                         firstSync = true
                         resolve = KEEP_SERVER
                         continue
+                    }
+                    if (ui.isCancelled) {
+                        return LaunchResult(false, true, "cancelled_conflict")
                     }
                     resolve = when (conflicts) {
                         // #6: the newer copy is kept, the other one stays in save-relay's backups.
@@ -363,7 +370,11 @@ class SyncEngine(
                 PushResult(false, "not_set_up")
             }
 
-            !answer.ok -> PushResult(false, answer.errorCode ?: "error")
+            !answer.ok -> PushResult(
+                done = false,
+                outcome = answer.errorCode ?: "error",
+                needsSignIn = answer.needsSignIn
+            )
 
             answer.synced -> {
                 if (!checkpoint) clearPushWaiting(title)
@@ -431,12 +442,19 @@ class SyncEngine(
             RelayAnswer(ok = false, errorCode = "io")
         }
         if (status.notSetUp) return inert()
-        if (status.ok && status.server != null) {
+        if (!status.ok) return failed(title, ui, status)
+        if (status.action == "offline") {
+            ui.notice(Words.offline(title.name))
+            return LaunchResult(boot = true, pushAtQuit = true, outcome = "offline")
+        }
+        if (status.server != null) {
             ui.notice(Words.startOnceFirst(title.name))
-        } else if (status.ok) {
-            // No save on the service either: a checkpoint (a push that keeps the mark) writes
-            // this device's open-elsewhere mark before the game starts (#31). Nothing is pulled.
-            if (checkpoint(title).outcome == "not_set_up") return inert()
+        } else {
+            // No save on the service either: a checkpoint push writes this device's
+            // open-elsewhere mark before the game starts (#31) without writing checkpoint-failed.
+            val marked = push(title, checkpoint = true, ui = ui)
+            if (marked.outcome == "not_set_up") return inert()
+            if (marked.needsSignIn) ui.notice(Words.signInAgain(title.name))
         }
         return LaunchResult(boot = true, pushAtQuit = true, outcome = "not_started_yet")
     }
@@ -465,10 +483,18 @@ class SyncEngine(
             RelayAnswer(ok = false, errorCode = "io")
         }
         if (!answer.ok) {
-            ui.notice(Words.restoreFailed(title.name, answer.errorMessage))
+            ui.notice(
+                if (answer.needsSignIn) {
+                    Words.signInAgain(title.name)
+                } else {
+                    Words.restoreFailed(title.name, answer.errorMessage)
+                }
+            )
             return false
         }
         if (!apply(title, ui, firstSync = false, answer = answer)) return false
+        clearPushWaiting(title)
+        checkpointFailedFile(title).delete()
         ui.notice(Words.restored(title.name))
         return true
     }

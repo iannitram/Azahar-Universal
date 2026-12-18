@@ -362,7 +362,8 @@ class GameLibraryController(
     fun remove(
         gameInstallDir: File,
         stateDir: File? = null,
-        allowedRoot: File? = null
+        allowedRoot: File? = null,
+        allowedStateRoot: File? = null
     ): GameRemoveResult {
         val target = gameInstallDir.canonicalFile
         if (!target.exists() || !target.isDirectory) {
@@ -378,6 +379,9 @@ class GameLibraryController(
                 return GameRemoveResult.Refused(GameLibraryWords.REMOVE_OUTSIDE_ROOT)
             }
         }
+        if (!isValidAppId(target.name)) {
+            return GameRemoveResult.Refused(GameLibraryWords.INVALID_APP_ID)
+        }
         if (containsProtectedSaveDir(target)) {
             return GameRemoveResult.Refused(GameLibraryWords.PROTECTED_PATH)
         }
@@ -386,9 +390,25 @@ class GameLibraryController(
         if (!deleted || target.exists()) {
             return GameRemoveResult.Refused(GameLibraryWords.REMOVE_FAILED)
         }
-        if (stateDir != null && stateDir.exists() && !isProtectedSavePath(stateDir)) {
-            cleanup(stateDir)
-            stateDir.deleteRecursively()
+        if (stateDir != null) {
+            val canonicalState = stateDir.canonicalFile
+            val stateInsideRoot = if (allowedStateRoot != null) {
+                val stateRoot = allowedStateRoot.canonicalFile
+                val stateRootPath =
+                    stateRoot.path.trimEnd(File.separatorChar) + File.separatorChar
+                canonicalState != stateRoot && canonicalState.path.startsWith(stateRootPath)
+            } else {
+                true
+            }
+            if (
+                stateInsideRoot &&
+                canonicalState.exists() &&
+                !isProtectedSavePath(canonicalState) &&
+                !containsProtectedSaveDir(canonicalState)
+            ) {
+                cleanup(canonicalState)
+                canonicalState.deleteRecursively()
+            }
         }
         return GameRemoveResult.Removed(target)
     }
@@ -554,7 +574,8 @@ class GameLibraryController(
         }
 
         internal fun isProtectedSavePath(dir: File): Boolean {
-            val segments = dir.path
+            val resolved = runCatching { dir.canonicalFile.path }.getOrDefault(dir.path)
+            val segments = resolved
                 .split('/', '\\')
                 .map { it.trim().lowercase(Locale.ROOT) }
                 .filter { it.isNotEmpty() }
@@ -562,9 +583,11 @@ class GameLibraryController(
         }
 
         private fun containsProtectedSaveDir(dir: File): Boolean {
-            val children = dir.listFiles() ?: return false
-            return children.any { child ->
-                child.isDirectory && child.name.lowercase(Locale.ROOT) in PROTECTED_SEGMENTS
+            if (!dir.isDirectory) return false
+            return dir.walkTopDown().any { entry ->
+                entry != dir &&
+                    entry.isDirectory &&
+                    entry.name.lowercase(Locale.ROOT) in PROTECTED_SEGMENTS
             }
         }
 
@@ -574,7 +597,7 @@ class GameLibraryController(
                 probe = probe.parentFile
             }
             val usable = probe?.usableSpace ?: return null
-            return if (usable > 0L) usable else null
+            return if (usable >= 0L) usable else null
         }
     }
 }
@@ -650,9 +673,19 @@ class GameLibraryViewModel(
     fun cancel(): Boolean = controller.cancel()
 
     fun remove(appId: String): GameRemoveResult {
+        if (!GameLibraryController.isValidAppId(appId)) {
+            val refused = GameRemoveResult.Refused(GameLibraryWords.INVALID_APP_ID)
+            state = state.copy(lastError = refused.reason)
+            return refused
+        }
         val destDir = GameLibraryController.gameInstallDir(gamesRootDir, appId)
         val stateDir = GameLibraryController.gameStateDir(stateRootDir, appId)
-        val result = controller.remove(destDir, stateDir, allowedRoot = gamesRootDir)
+        val result = controller.remove(
+            destDir,
+            stateDir,
+            allowedRoot = gamesRootDir,
+            allowedStateRoot = stateRootDir
+        )
         state = when (result) {
             is GameRemoveResult.Removed -> state.copy(
                 lastError = null,
@@ -689,7 +722,7 @@ object GameLibraryWords {
     fun errorMessage(
         code: String?,
         errorClass: String? = null,
-        rawMessage: String? = null
+        @Suppress("UNUSED_PARAMETER") rawMessage: String? = null
     ): String {
         if (errorClass == "reauth_needed" || code == "reauth_needed" || code == "auth_failed") {
             return "Sign in again in Save sync to download games."
@@ -716,8 +749,7 @@ object GameLibraryWords {
 
             "not_available" -> NOT_AVAILABLE
 
-            else -> rawMessage?.takeIf { it.isNotBlank() }
-                ?: "The download did not finish. Try again."
+            else -> "The download did not finish. Try again."
         }
     }
 

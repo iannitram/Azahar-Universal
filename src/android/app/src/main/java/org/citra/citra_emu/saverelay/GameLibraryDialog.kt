@@ -39,6 +39,10 @@ object GameLibraryDialog {
         Thread(runnable, "GameLibrary").apply { isDaemon = true }
     }
 
+    private val cancelWorker: ExecutorService = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "GameLibraryCancel").apply { isDaemon = true }
+    }
+
     /** Creates the linked [GameLibraryClient], falling back to [NoOpGameLibraryClient]. */
     fun createClient(context: Context): GameLibraryClient {
         if (!SaveSync.isLinked) return NoOpGameLibraryClient
@@ -142,7 +146,7 @@ object GameLibraryDialog {
             setText(R.string.game_library_action_cancel)
             visibility = View.GONE
             setOnClickListener {
-                worker.execute { viewModel.cancel() }
+                cancelWorker.execute { viewModel.cancel() }
             }
         }
         val listContainer = LinearLayout(activity).apply {
@@ -296,7 +300,9 @@ object GameLibraryDialog {
                 if (result is GameInstallResult.Complete) {
                     onLibraryChanged?.invoke()
                 }
-                refresh()
+                if (result !is GameInstallResult.Failed) {
+                    refresh()
+                }
             }
         }
     }
@@ -322,7 +328,9 @@ object GameLibraryDialog {
                         if (result is GameRemoveResult.Removed) {
                             onLibraryChanged?.invoke()
                         }
-                        refresh()
+                        if (result is GameRemoveResult.Removed) {
+                            refresh()
+                        }
                     }
                 }
             }

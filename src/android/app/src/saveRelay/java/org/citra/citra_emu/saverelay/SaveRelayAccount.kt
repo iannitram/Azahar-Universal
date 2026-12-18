@@ -219,7 +219,10 @@ private class MirrorLoopbackSignIn(
         val state = queryParam(query, "state")
             ?: throw LoopbackSignIn.StartException("save-relay's sign-in page has no state")
         val server = try {
-            ServerSocket(port, 4, InetAddress.getByName("127.0.0.1"))
+            ServerSocket().apply {
+                reuseAddress = true
+                bind(java.net.InetSocketAddress(InetAddress.getByName("127.0.0.1"), port), 4)
+            }
         } catch (e: Exception) {
             throw LoopbackSignIn.StartException(
                 "the sign-in's loopback port $port could not be opened (${e.javaClass.simpleName})"

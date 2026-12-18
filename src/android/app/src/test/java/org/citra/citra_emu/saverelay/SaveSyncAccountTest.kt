@@ -294,6 +294,30 @@ class SaveSyncAccountTest {
     }
 
     @Test
+    fun nextcloudRejectsMultilineUserAndServerUserInfoQueryOrFragment() {
+        assertEquals(
+            SaveSyncAccount.Words.NEXTCLOUD_USER_EMPTY,
+            SaveSyncAccount.validateNextcloud("https://cloud.example.test", "ada\nbob", "app-pass")
+        )
+        assertEquals(
+            SaveSyncAccount.Words.NEXTCLOUD_USER_EMPTY,
+            SaveSyncAccount.validateNextcloud("https://cloud.example.test", "ada\rbob", "app-pass")
+        )
+        val badServers = listOf(
+            "https://ada:secret@cloud.example.test",
+            "https://cloud.example.test/nextcloud?foo=bar",
+            "https://cloud.example.test/nextcloud#section"
+        )
+        for (url in badServers) {
+            assertEquals(
+                "Expected invalid server for: $url",
+                SaveSyncAccount.Words.NEXTCLOUD_SERVER_INVALID,
+                SaveSyncAccount.validateNextcloud(url, "ada", "app-pass")
+            )
+        }
+    }
+
+    @Test
     fun nextcloudWrongPasswordPreservesPreviousStateAndNeverEchoesPassword() {
         relay.status = FakeAccountRelay.signedInStatus("dropbox", FakeAccountRelay.ACCOUNT)
         relay.setupNextcloudAnswer = FakeAccountRelay.error("auth_failed")

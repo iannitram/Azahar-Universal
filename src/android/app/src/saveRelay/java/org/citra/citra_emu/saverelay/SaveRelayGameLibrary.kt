@@ -71,7 +71,8 @@ class SaveRelayGameLibrary(context: Context) : GameLibraryClient {
                 appContext.getString(R.string.game_library_notification_title)
             override val notificationText: String =
                 appContext.getString(R.string.game_library_notification_text)
-            override val notificationIcon: String = ""
+            override val notificationIcon: String =
+                appContext.resources.getResourceEntryName(R.drawable.ic_stat_notification_logo)
             override val tapScreen: String = MainActivity::class.java.name
             override val pauseMessage: String =
                 appContext.getString(R.string.game_library_notification_paused)

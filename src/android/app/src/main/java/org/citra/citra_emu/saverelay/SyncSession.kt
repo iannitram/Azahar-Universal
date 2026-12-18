@@ -505,6 +505,10 @@ class SyncCoordinator(
                     }
                     launchResult
                 }.get()
+            } catch (e: InterruptedException) {
+                Thread.currentThread().interrupt()
+                log("launch sync interrupted")
+                LaunchResult(boot = false, pushAtQuit = title != null, outcome = "interrupted")
             } catch (e: Exception) {
                 log("launch sync failed: ${e.javaClass.simpleName}")
                 LaunchResult(boot = true, pushAtQuit = title != null, outcome = "crash")
@@ -525,9 +529,10 @@ class SyncCoordinator(
                 }
                 return false
             }
-            val shouldBoot = liveHost != null && current === this && !cancelled
-            if (shouldBoot) {
-                booted = true
+            val shouldBoot = synchronized(stateLock) {
+                val ok = liveHost != null && current === this && !cancelled
+                if (ok) booted = true
+                ok
             }
             return shouldBoot
         }
@@ -537,38 +542,47 @@ class SyncCoordinator(
          * push as waiting and queues it. Only the first call does anything.
          */
         fun gameEnded() {
-            if (!ended.compareAndSet(false, true)) return
-            val e = engine
-            val t = title
-            if (
-                launch?.pushAtQuit != true ||
-                e == null ||
-                t == null ||
-                !isTitleEnabled(t.titleId)
-            ) {
-                completeDone()
-                return
-            }
-            try {
-                e.markPushWaiting(t)
-            } catch (x: Exception) {
-                log("could not flag the push: ${x.javaClass.simpleName}")
-            }
-            try {
-                keepAlive.begin()
-                worker.execute {
+            var shouldComplete = false
+            synchronized(stateLock) {
+                if (!ended.compareAndSet(false, true)) return
+                val e = engine
+                val t = title
+                if (launch?.pushAtQuit != true || e == null || t == null) {
+                    shouldComplete = true
+                } else {
                     try {
-                        log("quit: ${e.quit(t).outcome}")
+                        e.markPushWaiting(t)
                     } catch (x: Exception) {
-                        log("quit push failed: ${x.javaClass.simpleName}")
-                    } finally {
+                        log("could not flag the push: ${x.javaClass.simpleName}")
+                    }
+                    try {
+                        keepAlive.begin()
+                        worker.execute {
+                            try {
+                                val result = e.quit(t)
+                                log("quit: ${result.outcome}")
+                                if (result.done) {
+                                    onSyncSucceeded()
+                                } else if (result.needsSignIn) {
+                                    onSignInNeeded()
+                                    onFallbackNotice(Words.signInAgain(t.name))
+                                }
+                                result.notice?.let { onFallbackNotice(it) }
+                            } catch (x: Exception) {
+                                log("quit push failed: ${x.javaClass.simpleName}")
+                            } finally {
+                                keepAlive.end()
+                                completeDone()
+                            }
+                        }
+                    } catch (x: Exception) {
+                        log("could not queue quit push: ${x.javaClass.simpleName}")
                         keepAlive.end()
-                        completeDone()
+                        shouldComplete = true
                     }
                 }
-            } catch (x: Exception) {
-                log("could not queue quit push: ${x.javaClass.simpleName}")
-                keepAlive.end()
+            }
+            if (shouldComplete) {
                 completeDone()
             }
         }
@@ -581,33 +595,45 @@ class SyncCoordinator(
          * start clears (save-relay#365).
          */
         fun checkpoint(timeoutMs: Long) {
-            val e = engine
-            val t = title
-            if (
-                !booted ||
-                cancelled ||
-                ended.get() ||
-                current !== this ||
-                e == null ||
-                t == null ||
-                !isTitleEnabled(t.titleId)
-            ) {
-                return
-            }
-            val queuedStamp = resumeStamp
-            val pending = try {
-                keepAlive.begin()
-                worker.submit<PushResult> {
-                    try {
-                        e.checkpoint(t, queuedStamp)
-                    } finally {
-                        keepAlive.end()
-                    }
+            val pending = synchronized(stateLock) {
+                val e = engine
+                val t = title
+                if (
+                    !booted ||
+                    cancelled ||
+                    ended.get() ||
+                    current !== this ||
+                    e == null ||
+                    t == null ||
+                    !isTitleEnabled(t.titleId)
+                ) {
+                    return
                 }
-            } catch (x: RejectedExecutionException) {
-                log("could not queue checkpoint: ${x.javaClass.simpleName}")
-                keepAlive.end()
-                return
+                val queuedStamp = resumeStamp
+                try {
+                    keepAlive.begin()
+                    worker.submit<PushResult> {
+                        try {
+                            if (cancelled || ended.get() || current !== this) {
+                                return@submit PushResult(false, "changed")
+                            }
+                            val result = e.checkpoint(t, queuedStamp)
+                            if (result.done) {
+                                onSyncSucceeded()
+                            } else if (result.needsSignIn) {
+                                onSignInNeeded()
+                            }
+                            result.notice?.let { onFallbackNotice(it) }
+                            result
+                        } finally {
+                            keepAlive.end()
+                        }
+                    }
+                } catch (x: RejectedExecutionException) {
+                    log("could not queue checkpoint: ${x.javaClass.simpleName}")
+                    keepAlive.end()
+                    return
+                }
             }
             try {
                 log("checkpoint: ${pending.get(timeoutMs, TimeUnit.MILLISECONDS).outcome}")

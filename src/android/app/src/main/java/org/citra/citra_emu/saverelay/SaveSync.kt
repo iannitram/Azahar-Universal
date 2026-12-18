@@ -135,10 +135,12 @@ object SaveSync {
     }
 
     private var account: AccountRelay? = null
+    private var accountIsForeground: Boolean = false
 
     /** Tells a sign-in in progress whether the settings screen is in front. */
     @Synchronized
     fun accountForeground(active: Boolean) {
+        accountIsForeground = active
         account?.setForeground(active)
     }
 
@@ -152,7 +154,10 @@ object SaveSync {
                 Class.forName(ACCOUNT_CLASS)
                     .getConstructor(Context::class.java)
                     .newInstance(context.applicationContext) as AccountRelay
-                ).also { account = it }
+                ).also {
+                    account = it
+                    it.setForeground(accountIsForeground)
+                }
         } catch (e: Throwable) {
             log("save-relay sign-in not available: ${e.javaClass.simpleName}")
             null
@@ -268,7 +273,12 @@ object SaveSync {
         val context = CitraApplication.appContext
         worker.execute {
             try {
-                val ui = BackupPrompter { toast(it) }
+                val ui = BackupPrompter { text ->
+                    if (text == Words.signInAgain(game.title)) {
+                        needsSignInStore(context).setNeeded(true)
+                    }
+                    toast(text)
+                }
                 titleAndEngine(context, game)?.let { (t, e) -> e.restoreBackup(t, entry, ui) }
             } catch (e: Exception) {
                 log("restore failed: ${e.javaClass.simpleName}")

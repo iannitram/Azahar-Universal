@@ -469,11 +469,10 @@ object SaveMap {
         try {
             recover(fs, id, ids)
         } catch (e: Exception) {
-            // Put the old save back now: a game started with no `00000001/` formats it. Without
-            // the commit mark recover() undoes the swap instead of finishing it.
+            // Put every old folder back now: a game started with no `00000001/` formats it, and a
+            // partial multi-folder swap must not leave save and extdata on different revisions.
             runCatching {
-                fs.deleteTree(markPath(id))
-                recover(fs, id, ids)
+                rollbackSwaps(fs, id, ids)
             }.exceptionOrNull()?.let { e.addSuppressed(it) }
             throw e
         }
@@ -544,7 +543,8 @@ object SaveMap {
                 it.write(lines.joinToString("\n").toByteArray())
             }
         } catch (e: Exception) {
-            swaps.forEach { fs.deleteTree(it.staging) }
+            runCatching { fs.deleteTree(markPath(titleId)) }
+            swaps.forEach { runCatching { fs.deleteTree(it.staging) } }
             throw e
         }
     }
@@ -608,7 +608,14 @@ object SaveMap {
         val dropPending =
             reshapePending(fs, id, emptyList(), pending - ready.toSet(), swaps, staged)
         stageAndCommit(fs, id, swaps, dropPending, staged)
-        recover(fs, id, ids + toInstall)
+        try {
+            recover(fs, id, ids + toInstall)
+        } catch (e: Exception) {
+            runCatching {
+                rollbackSwaps(fs, id, ids + toInstall)
+            }.exceptionOrNull()?.let { e.addSuppressed(it) }
+            throw e
+        }
         return toInstall.isNotEmpty()
     }
 
@@ -640,6 +647,8 @@ object SaveMap {
         val ids = (extdataIds.map { AzaharLayout.requireExtdataId(it) } + markIds).distinct()
         val swaps = listOf(saveSwap(id), pendingSwap(id)) +
             ids.mapNotNull { e -> AzaharLayout.extdataDir(fs, e)?.let { extdataSwap(it, e) } }
+        // Pass 1: perform all renames without deleting any replaced backups, so a failure
+        // partway through a multi-folder swap can still roll back every earlier folder.
         for (s in swaps) {
             if (committed && fs.isDirectory(s.staging)) {
                 fs.deleteTree(s.replaced)
@@ -648,10 +657,50 @@ object SaveMap {
             } else if (!committed && !fs.exists(s.target) && fs.isDirectory(s.replaced)) {
                 fs.rename(s.replaced, s.name)
             }
+        }
+        // Pass 2: delete replaced backups, leftover staging dirs, pending dir, and commit mark
+        // only after every swap rename succeeded.
+        for (s in swaps) {
             fs.deleteTree(s.staging)
             fs.deleteTree(s.replaced)
         }
         if (dropPending) fs.deleteTree("${AzaharLayout.dataDir(id)}/$PENDING_NAME")
+        fs.deleteTree(mark)
+    }
+
+    /**
+     * Rolls back an interrupted multi-folder swap before removing the commit mark: restores every
+     * folder that has a [REPLACED_SUFFIX] backup (removing any newly swapped-in target first), then
+     * cleans up all staging folders and the commit mark.
+     */
+    private fun rollbackSwaps(fs: SaveFs, titleId: String, extdataIds: List<Long>) {
+        val mark = markPath(titleId)
+        val markIds = if (fs.exists(mark)) {
+            runCatching {
+                fs.openInput(mark).use { String(it.readBytes()) }.lines()
+                    .map { it.trim() }
+                    .filter { it.startsWith(MARK_EXTDATA) }
+                    .mapNotNull { it.removePrefix(MARK_EXTDATA).toLongOrNull(16) }
+                    .filter { it in 1 until AzaharLayout.SHARED_EXTDATA_FIRST }
+            }.getOrDefault(emptyList())
+        } else {
+            emptyList()
+        }
+        val ids = (extdataIds.map { AzaharLayout.requireExtdataId(it) } + markIds).distinct()
+        val swaps = listOf(saveSwap(titleId), pendingSwap(titleId)) +
+            ids.mapNotNull { e -> AzaharLayout.extdataDir(fs, e)?.let { extdataSwap(it, e) } }
+        for (s in swaps) {
+            if (fs.isDirectory(s.replaced)) {
+                if (fs.exists(s.target) && !fs.isDirectory(s.staging)) {
+                    fs.deleteTree(s.target)
+                }
+                if (!fs.exists(s.target)) {
+                    fs.rename(s.replaced, s.name)
+                }
+            }
+            fs.deleteTree(s.staging)
+            fs.deleteTree(s.replaced)
+        }
         fs.deleteTree(mark)
     }
 

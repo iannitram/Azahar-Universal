@@ -178,7 +178,7 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="16dp"
-                app:constraint_referenced_ids="application_settings,cheats,insert_cartridge_button,compress_decompress,delete_cache,about_game_backups"
+                app:constraint_referenced_ids="application_settings,cheats,insert_cartridge_button,compress_decompress,delete_cache,about_game_sync_now,about_game_backups"
                 app:flow_horizontalAlign="start"
                 app:flow_horizontalBias="0"
                 app:flow_horizontalGap="8dp"
@@ -232,6 +232,16 @@
                 android:text="@string/delete_shader_cache" />
 
             <com.google.android.material.button.MaterialButton
+                android:id="@+id/about_game_sync_now"
+                style="@style/Widget.Material3.Button.TonalButton.Icon"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:contentDescription="@string/save_sync_now"
+                android:text="@string/save_sync_now"
+                android:visibility="gone" />
+
+            <com.google.android.material.button.MaterialButton
                 android:id="@+id/about_game_backups"
                 style="@style/Widget.Material3.Button.TonalButton.Icon"
                 android:layout_width="wrap_content"
@@ -251,6 +261,17 @@
                 app:layout_constraintEnd_toEndOf="parent"
                 app:layout_constraintStart_toStartOf="parent"
                 app:layout_constraintTop_toBottomOf="@id/horizontal_flow_2" />
+
+            <TextView
+                android:id="@+id/about_game_sync_skipped"
+                style="?attr/textAppearanceBodyMedium"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:visibility="gone"
+                app:layout_constraintEnd_toEndOf="parent"
+                app:layout_constraintStart_toStartOf="parent"
+                app:layout_constraintTop_toBottomOf="@id/about_game_sync_switch" />
 
         </androidx.constraintlayout.widget.ConstraintLayout>
     </androidx.core.widget.NestedScrollView>

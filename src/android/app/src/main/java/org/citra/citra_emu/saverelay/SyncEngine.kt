@@ -54,7 +54,12 @@ data class LaunchResult(
 )
 
 /** How a quit or checkpoint push ended. */
-data class PushResult(val done: Boolean, val outcome: String)
+data class PushResult(
+    val done: Boolean,
+    val outcome: String,
+    val mirrorPending: Boolean = false,
+    val notice: String? = null
+)
 
 /**
  * The sync hooks' decisions, kept free of Android so they run in JVM tests (#4).
@@ -169,7 +174,7 @@ class SyncEngine(
 
         if (pushWaiting(title)) {
             ui.progress(Words.UPLOADING_LAST)
-            val first = push(title, checkpoint = false)
+            val first = push(title, checkpoint = false, ui = ui)
             log("push first: ${first.outcome}")
             if (first.outcome == "not_set_up") return inert()
             if (first.done) onPushed()
@@ -205,6 +210,9 @@ class SyncEngine(
 
                 "noop", "adopted", "pushed" -> {
                     clearPushWaiting(title)
+                    if (answer.action == "pushed" && answer.mirrorPending) {
+                        ui.notice(Words.mirrorPending(title.name))
+                    }
                     return LaunchResult(true, true, answer.action.orEmpty())
                 }
 
@@ -274,9 +282,9 @@ class SyncEngine(
     }
 
     /** After the game stopped: the push that clears the mark (M3, M4). */
-    fun quit(title: SyncTitle): PushResult {
+    fun quit(title: SyncTitle, ui: SyncPrompter? = null): PushResult {
         markPushWaiting(title)
-        val result = push(title, checkpoint = false)
+        val result = push(title, checkpoint = false, ui = ui)
         if (result.done) checkpointFailedFile(title).delete()
         return result
     }
@@ -290,8 +298,12 @@ class SyncEngine(
      * checkpoint then neither writes nor removes the checkpoint-failed flag, so the next quit push
      * (which the still-running game makes) uploads the save ([PushResult.outcome] `"changed"`).
      */
-    fun checkpoint(title: SyncTitle, queuedStamp: Long = resumeStamp()): PushResult {
-        val result = push(title, checkpoint = true, queuedStamp = queuedStamp)
+    fun checkpoint(
+        title: SyncTitle,
+        queuedStamp: Long = resumeStamp(),
+        ui: SyncPrompter? = null
+    ): PushResult {
+        val result = push(title, checkpoint = true, queuedStamp = queuedStamp, ui = ui)
         val failed = checkpointFailedFile(title)
         if (result.done) {
             failed.delete()
@@ -305,7 +317,8 @@ class SyncEngine(
     private fun push(
         title: SyncTitle,
         checkpoint: Boolean,
-        queuedStamp: Long = resumeStamp()
+        queuedStamp: Long = resumeStamp(),
+        ui: SyncPrompter? = null
     ): PushResult {
         val answer = try {
             if (checkpoint) {
@@ -354,7 +367,9 @@ class SyncEngine(
 
             answer.synced -> {
                 if (!checkpoint) clearPushWaiting(title)
-                PushResult(true, answer.action.orEmpty())
+                val notice = if (answer.mirrorPending) Words.mirrorPending(title.name) else null
+                notice?.let { ui?.notice(it) }
+                PushResult(true, answer.action.orEmpty(), answer.mirrorPending, notice)
             }
 
             // `deferred` (offline) and `conflict` keep the flag: the next start pushes first and
@@ -624,4 +639,7 @@ object Words {
     fun backupsFailed(game: String) = "Couldn't read $game's backups."
 
     fun noBackups(game: String) = "$game has no backups yet."
+
+    fun mirrorPending(game: String) =
+        "$game's save is uploaded, but your second cloud is behind and will catch up next time."
 }

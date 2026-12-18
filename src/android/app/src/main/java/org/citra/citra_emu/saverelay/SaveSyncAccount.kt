@@ -6,14 +6,20 @@ package org.citra.citra_emu.saverelay
 
 import java.net.URI
 import java.net.URISyntaxException
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 
-// The sign-in screen's state and steps (#27, #28, #29, #36), plain Kotlin so the JVM tests can
-// run it on a fake. The screen only reads and changes who this tablet is signed in to; it never
-// touches a save (the [AccountRelay] has no save call, so sign-out leaves every save where it is).
+// The sign-in screen's state and steps (#27, #28, #29, #36, save-relay#732), plain Kotlin so the
+// JVM tests can run it on a fake. The screen only reads and changes who this tablet is signed in
+// to; it never touches a save (the [AccountRelay] has no save call, so sign-out leaves every save
+// where it is).
 
 /** A service on the Save sync list. [key] is save-relay's name for it. */
 enum class SyncService(val key: String, val title: String, val enabled: Boolean) {
@@ -34,7 +40,7 @@ enum class SyncService(val key: String, val title: String, val enabled: Boolean)
  * tells the helper whether the settings screen is in front.
  */
 interface AccountRelay {
-    /** save-relay's `status` with no game: `data.configured`, `data.service`, `data.account`. */
+    /** save-relay's `status` with no game (`configured`, `service`, `account`, `mirror`). */
     fun accountStatus(): String
 
     /** Starts a sign-in to the service with this key. [openPage] gets the page to open. */
@@ -52,6 +58,24 @@ interface AccountRelay {
     /** save-relay's `sign-out`: the credentials and the setup go; saves stay. */
     fun signOut(): String
 
+    /** Starts the second cloud's browser sign-in (`SaveRelay.mirrorSignInStart`). */
+    fun mirrorSignInStart(service: String, openPage: (String) -> Unit): String
+
+    /** Waits for the second cloud's browser sign-in to end (`SaveRelay.mirrorSignInFinish`). */
+    fun mirrorSignInFinish(): String
+
+    /** Stops a second-cloud sign-in waiting for the browser. */
+    fun mirrorSignInCancel()
+
+    /** Turns the second cloud off (`SaveRelay.mirrorOff`); primary and saves stay. */
+    fun mirrorOff(): String
+
+    /** Reads two-cloud status (`SaveRelay.mirrorStatus`). Blocks on two clouds. */
+    fun mirrorStatus(): String
+
+    /** Catches up a second cloud that is behind (`SaveRelay.mirrorSync`). Blocks on two clouds. */
+    fun mirrorSync(): String
+
     fun setForeground(active: Boolean)
 }
 
@@ -65,22 +89,71 @@ data class SignedIn(
     val needsSignIn: Boolean = false
 )
 
-/** What the screen shows: who is signed in (null: nobody) and the note of the last step. */
-data class AccountScreen(val signedIn: SignedIn?, val note: String? = null)
+/** The configured second cloud (mirror), as reported by `accountStatus`'s `data.mirror`. */
+data class MirrorAccount(
+    val service: SyncService,
+    val account: String,
+    val signedIn: Boolean = true
+)
+
+/** Parsed two-cloud status from `SaveRelay.mirrorStatus()`. */
+sealed class MirrorStatus {
+    /** No second cloud is configured (`usage` error). */
+    data object None : MirrorStatus()
+
+    /** Both clouds are in sync. */
+    data class InSync(
+        val primary: SyncService,
+        val secondary: SyncService
+    ) : MirrorStatus()
+
+    /** The second cloud is behind on [behindCount] games, or could not be reached. */
+    data class Behind(
+        val primary: SyncService,
+        val secondary: SyncService,
+        val behindCount: Int,
+        val secondaryUnreachable: Boolean = false
+    ) : MirrorStatus()
+
+    /** Mirror status could not be checked. */
+    data class Error(val message: String) : MirrorStatus()
+}
+
+/** Outcome of an explicit "Sync now" (`SaveRelay.mirrorSync()`). */
+data class MirrorSyncOutcome(
+    val started: Boolean,
+    val ok: Boolean,
+    val syncedCount: Int = 0,
+    val pendingCount: Int = 0,
+    val note: String? = null
+)
+
+/** What the screen shows: signed-in account, last-step note, and optional second cloud. */
+data class AccountScreen(
+    val signedIn: SignedIn?,
+    val note: String? = null,
+    val mirror: MirrorAccount? = null
+)
 
 class SaveSyncAccount(
     private val relay: AccountRelay,
     private val needsSignInStore: NeedsSignInStore = NeedsSignInStore.Memory()
 ) {
+    private val mirrorSyncInFlight = AtomicBoolean(false)
+
+    /** True while [syncMirror] is running, so concurrent taps do not double-fire. */
+    val mirrorSyncBusy: Boolean get() = mirrorSyncInFlight.get()
+
     /** The state as save-relay has it, merged with any recorded `needsSignIn` state (#36). */
     fun current(): AccountScreen {
-        val status = readSignedIn()
+        val parsed = parseAccountStatus(relay.accountStatus())
+        val status = parsed.signedIn
         if (status == null) {
             needsSignInStore.setNeeded(false)
             return AccountScreen(null)
         }
         val needs = status.needsSignIn || needsSignInStore.isNeeded()
-        return AccountScreen(status.copy(needsSignIn = needs))
+        return AccountScreen(status.copy(needsSignIn = needs), mirror = parsed.mirror)
     }
 
     /**
@@ -99,21 +172,33 @@ class SaveSyncAccount(
         current?.service
 
     /**
+     * The second cloud service that can be added for [current] (`save-relay#732`), or null when
+     * not signed in or when the primary is Nextcloud (two-cloud mirror is Dropbox / Google Drive).
+     */
+    fun mirrorCandidate(current: SignedIn?): SyncService? = when (current?.service) {
+        SyncService.DROPBOX -> SyncService.GOOGLE_DRIVE
+        SyncService.GOOGLE_DRIVE -> SyncService.DROPBOX
+        SyncService.NEXTCLOUD, null -> null
+    }
+
+    /**
      * Signs in to [service] (Dropbox or Google Drive) through the browser. Blocks until the
      * browser comes back or the sign-in stops: call it off the main thread. A cancelled or failed
      * sign-in leaves the state as it was before and says why. Succeeding clears `needsSignIn`
      * without requiring sign-out first (#36).
      */
     fun signIn(service: SyncService, openPage: (String) -> Unit): AccountScreen {
-        val before = current().signedIn
+        val beforeScreen = current()
+        val before = beforeScreen.signedIn
         if (!service.enabled) {
-            return AccountScreen(before, Words.notAvailable(service))
+            return AccountScreen(before, Words.notAvailable(service), beforeScreen.mirror)
         }
         val start = RelayAnswer.parse(relay.signInStart(service.key, openPage))
         if (!start.ok) {
             return AccountScreen(
                 before,
-                Words.signInFailed(service, start.errorCode, start.errorClass, start.errorMessage)
+                Words.signInFailed(service, start.errorCode, start.errorClass, start.errorMessage),
+                beforeScreen.mirror
             )
         }
         val finish = RelayAnswer.parse(relay.signInFinish())
@@ -125,12 +210,15 @@ class SaveSyncAccount(
                     finish.errorCode,
                     finish.errorClass,
                     finish.errorMessage
-                )
+                ),
+                beforeScreen.mirror
             )
         }
         needsSignInStore.setNeeded(false)
-        val after = readSignedIn()?.copy(needsSignIn = false)
-        return AccountScreen(after ?: before?.copy(needsSignIn = false))
+        val after = parseAccountStatus(relay.accountStatus())
+        val afterSignedIn = after.signedIn?.copy(needsSignIn = false)
+            ?: before?.copy(needsSignIn = false)
+        return AccountScreen(afterSignedIn, mirror = after.mirror)
     }
 
     /**
@@ -140,9 +228,10 @@ class SaveSyncAccount(
      * without requiring sign-out first (#36).
      */
     fun signInNextcloud(server: String, user: String, password: String): AccountScreen {
-        val before = current().signedIn
+        val beforeScreen = current()
+        val before = beforeScreen.signedIn
         val problem = validateNextcloud(server, user, password)
-        if (problem != null) return AccountScreen(before, problem)
+        if (problem != null) return AccountScreen(before, problem, beforeScreen.mirror)
         val answer = RelayAnswer.parse(
             relay.setupNextcloud(server.trim(), user.trim(), password)
         )
@@ -154,12 +243,15 @@ class SaveSyncAccount(
                     answer.errorCode,
                     answer.errorClass,
                     answer.errorMessage
-                )
+                ),
+                beforeScreen.mirror
             )
         }
         needsSignInStore.setNeeded(false)
-        val after = readSignedIn()?.copy(needsSignIn = false)
-        return AccountScreen(after ?: before?.copy(needsSignIn = false))
+        val after = parseAccountStatus(relay.accountStatus())
+        val afterSignedIn = after.signedIn?.copy(needsSignIn = false)
+            ?: before?.copy(needsSignIn = false)
+        return AccountScreen(afterSignedIn, mirror = after.mirror)
     }
 
     /** Stops a sign-in that is waiting for the browser. */
@@ -172,29 +264,182 @@ class SaveSyncAccount(
             needsSignInStore.setNeeded(false)
             AccountScreen(null)
         } else {
-            AccountScreen(current().signedIn, Words.SIGN_OUT_FAILED)
+            val currentScreen = current()
+            AccountScreen(currentScreen.signedIn, Words.SIGN_OUT_FAILED, currentScreen.mirror)
+        }
+    }
+
+    /**
+     * Adds [service] as the second cloud through the browser loopback sign-in flow. Blocks until
+     * the browser comes back or the sign-in stops: call it off the main thread. A cancelled or
+     * failed sign-in leaves the primary and previous mirror state untouched.
+     */
+    fun signInMirror(service: SyncService, openPage: (String) -> Unit): AccountScreen {
+        val before = current()
+        if (!service.enabled) {
+            return before.copy(note = Words.notAvailable(service))
+        }
+        val start = RelayAnswer.parse(relay.mirrorSignInStart(service.key, openPage))
+        if (!start.ok) {
+            return before.copy(
+                note = Words.signInFailed(
+                    service,
+                    start.errorCode,
+                    start.errorClass,
+                    start.errorMessage
+                )
+            )
+        }
+        val finish = RelayAnswer.parse(relay.mirrorSignInFinish())
+        if (!finish.ok) {
+            return before.copy(
+                note = Words.signInFailed(
+                    service,
+                    finish.errorCode,
+                    finish.errorClass,
+                    finish.errorMessage
+                )
+            )
+        }
+        return current().copy(note = null)
+    }
+
+    /** Stops a second-cloud sign-in that is waiting for the browser. */
+    fun cancelMirrorSignIn() = relay.mirrorSignInCancel()
+
+    /** Removes the second cloud (`SaveRelay.mirrorOff`). Primary cloud and saves stay untouched. */
+    fun removeMirror(): AccountScreen {
+        val answer = RelayAnswer.parse(relay.mirrorOff())
+        return if (answer.ok) {
+            current().copy(note = null)
+        } else {
+            current().copy(note = Words.MIRROR_REMOVE_FAILED)
+        }
+    }
+
+    /** Reads two-cloud status off the main thread (`SaveRelay.mirrorStatus`). */
+    fun mirrorStatus(): MirrorStatus = parseMirrorStatus(relay.mirrorStatus())
+
+    /**
+     * Catches up the second cloud (`SaveRelay.mirrorSync`) off the main thread, tracking
+     * [mirrorSyncBusy] so concurrent taps do not double-fire.
+     */
+    fun syncMirror(): MirrorSyncOutcome {
+        if (!mirrorSyncInFlight.compareAndSet(false, true)) {
+            return MirrorSyncOutcome(started = false, ok = false)
+        }
+        return try {
+            parseMirrorSync(relay.mirrorSync())
+        } finally {
+            mirrorSyncInFlight.set(false)
         }
     }
 
     fun setForeground(active: Boolean) = relay.setForeground(active)
 
-    private fun readSignedIn(): SignedIn? = parseStatus(relay.accountStatus())
-
     companion object {
+        private data class ParsedAccountStatus(
+            val signedIn: SignedIn?,
+            val mirror: MirrorAccount?
+        )
+
         /** The signed-in state in save-relay's `status` answer, or null when not set up. */
-        internal fun parseStatus(line: String): SignedIn? {
-            val root = try {
-                Json.parseToJsonElement(line) as? JsonObject
-            } catch (e: Exception) {
-                null
-            } ?: return null
-            if (text(root, "ok") != "true") return null
-            val data = root["data"] as? JsonObject ?: return null
-            if (text(data, "configured") != "true") return null
-            val service = SyncService.fromKey(text(data, "service")) ?: return null
+        internal fun parseStatus(line: String): SignedIn? = parseAccountStatus(line).signedIn
+
+        private fun parseAccountStatus(line: String): ParsedAccountStatus {
+            val root = parseObject(line) ?: return ParsedAccountStatus(null, null)
+            if (text(root, "ok") != "true") return ParsedAccountStatus(null, null)
+            val data = root["data"] as? JsonObject ?: return ParsedAccountStatus(null, null)
+            if (text(data, "configured") != "true") return ParsedAccountStatus(null, null)
+            val service = SyncService.fromKey(text(data, "service"))
+                ?: return ParsedAccountStatus(null, null)
             val needsSignIn = text(data, "needs_sign_in") == "true" ||
                 text(data, "reauth_needed") == "true"
-            return SignedIn(service, text(data, "account").orEmpty(), needsSignIn)
+            val signedIn = SignedIn(service, text(data, "account").orEmpty(), needsSignIn)
+            val mirrorObj = data["mirror"] as? JsonObject
+            val mirrorService = mirrorObj?.let { SyncService.fromKey(text(it, "service")) }
+            val mirror = if (mirrorObj != null && mirrorService != null) {
+                val mirrorAccount = text(mirrorObj, "user") ?: text(mirrorObj, "account") ?: ""
+                val mirrorSignedIn = bool(mirrorObj, "signed_in") != false
+                MirrorAccount(mirrorService, mirrorAccount, mirrorSignedIn)
+            } else {
+                null
+            }
+            return ParsedAccountStatus(signedIn, mirror)
+        }
+
+        /** Parses `SaveRelay.mirrorStatus()` JSON into a [MirrorStatus]. */
+        fun parseMirrorStatus(line: String): MirrorStatus {
+            val root = parseObject(line)
+                ?: return MirrorStatus.Error(Words.MIRROR_STATUS_UNAVAILABLE)
+            val ok = bool(root, "ok")
+                ?: return MirrorStatus.Error(Words.MIRROR_STATUS_UNAVAILABLE)
+            if (!ok) {
+                val error = root["error"] as? JsonObject
+                val code = error?.let { text(it, "code") }
+                val errorClass = error?.let { text(it, "class") }
+                if (code == "usage" || code == "not_set_up") {
+                    return MirrorStatus.None
+                }
+                return MirrorStatus.Error(Words.mirrorStatusError(code, errorClass))
+            }
+            val data = root["data"] as? JsonObject
+                ?: return MirrorStatus.Error(Words.MIRROR_STATUS_UNAVAILABLE)
+            val primary = SyncService.fromKey(text(data, "primary"))
+                ?: return MirrorStatus.Error(Words.MIRROR_STATUS_UNAVAILABLE)
+            val secondary = SyncService.fromKey(text(data, "secondary"))
+                ?: return MirrorStatus.Error(Words.MIRROR_STATUS_UNAVAILABLE)
+            val pendingGames = stringArray(data["pending"]).toSet()
+            val behindFromVerdicts = (data["games"] as? JsonArray).orEmpty()
+                .mapNotNull { it as? JsonObject }
+                .filter { obj ->
+                    val verdict = text(obj, "verdict")
+                    verdict != null && verdict != "in_sync" && verdict != "empty"
+                }
+                .mapNotNull { text(it, "game") }
+                .toSet()
+            val behindCount = (pendingGames + behindFromVerdicts).size
+            val secondaryUnreachable = bool(data, "secondary_unreachable") == true
+            return if (behindCount > 0 || secondaryUnreachable) {
+                MirrorStatus.Behind(primary, secondary, behindCount, secondaryUnreachable)
+            } else {
+                MirrorStatus.InSync(primary, secondary)
+            }
+        }
+
+        private fun parseMirrorSync(line: String): MirrorSyncOutcome {
+            val root = parseObject(line)
+                ?: return MirrorSyncOutcome(
+                    started = true,
+                    ok = false,
+                    note = Words.MIRROR_SYNC_FAILED
+                )
+            val ok = bool(root, "ok")
+                ?: return MirrorSyncOutcome(
+                    started = true,
+                    ok = false,
+                    note = Words.MIRROR_SYNC_FAILED
+                )
+            if (!ok) {
+                val error = root["error"] as? JsonObject
+                val code = error?.let { text(it, "code") }
+                val errorClass = error?.let { text(it, "class") }
+                return MirrorSyncOutcome(
+                    started = true,
+                    ok = false,
+                    note = Words.mirrorSyncFailed(code, errorClass)
+                )
+            }
+            val data = root["data"] as? JsonObject ?: JsonObject(emptyMap())
+            val syncedCount = stringArray(data["synced"]).size
+            val pendingCount = stringArray(data["pending"]).size
+            return MirrorSyncOutcome(
+                started = true,
+                ok = true,
+                syncedCount = syncedCount,
+                pendingCount = pendingCount,
+                note = Words.mirrorSyncDone(syncedCount, pendingCount)
+            )
         }
 
         /**
@@ -231,13 +476,32 @@ class SaveSyncAccount(
             }
         }
 
+        private fun parseObject(line: String): JsonObject? = try {
+            Json.parseToJsonElement(line) as? JsonObject
+        } catch (e: Exception) {
+            null
+        }
+
         private fun text(o: JsonObject, key: String): String? =
-            (o[key] as? JsonPrimitive)?.contentOrNull
+            (o[key] as? JsonPrimitive)?.takeIf { it !is JsonNull }?.contentOrNull
+
+        private fun bool(o: JsonObject, key: String): Boolean? =
+            (o[key] as? JsonPrimitive)?.booleanOrNull
+
+        private fun stringArray(element: JsonElement?): List<String> =
+            (element as? JsonArray).orEmpty().mapNotNull {
+                (it as? JsonPrimitive)?.takeIf { p -> p !is JsonNull }?.contentOrNull
+            }
     }
 
     /** The notes the screen shows, in plain words (no technical terms). */
     object Words {
         const val SIGN_OUT_FAILED = "Couldn't sign out. Try again. Your saves are untouched."
+        const val MIRROR_REMOVE_FAILED =
+            "Couldn't remove the second cloud. Try again. Your saves are untouched."
+        const val MIRROR_STATUS_UNAVAILABLE = "Couldn't check second cloud status."
+        const val MIRROR_SYNC_FAILED = "Couldn't sync second cloud. Try again."
+        const val MIRROR_REAUTH_NEEDED = "Sign in again to your second cloud."
         const val NEXTCLOUD_SERVER_EMPTY = "Enter your Nextcloud server address."
         const val NEXTCLOUD_USER_EMPTY = "Enter your Nextcloud user name."
         const val NEXTCLOUD_PASSWORD_EMPTY = "Enter your Nextcloud app password."
@@ -253,6 +517,45 @@ class SaveSyncAccount(
 
         fun signInAgain(service: SyncService) =
             "Sign in again to ${service.title}. Nothing changed."
+
+        fun mirrorStatusLine(status: MirrorStatus): String? = when (status) {
+            MirrorStatus.None -> null
+
+            is MirrorStatus.InSync ->
+                "${status.primary.title} and ${status.secondary.title} are in sync"
+
+            is MirrorStatus.Behind -> when {
+                status.behindCount == 1 -> "${status.secondary.title} is behind: 1 game"
+
+                status.behindCount > 1 ->
+                    "${status.secondary.title} is behind: ${status.behindCount} games"
+
+                else -> "Couldn't reach ${status.secondary.title}"
+            }
+
+            is MirrorStatus.Error -> status.message
+        }
+
+        fun mirrorStatusError(code: String?, errorClass: String? = null): String =
+            if (code == "reauth_needed" || code == "auth_failed" || errorClass == "reauth_needed") {
+                MIRROR_REAUTH_NEEDED
+            } else {
+                MIRROR_STATUS_UNAVAILABLE
+            }
+
+        fun mirrorSyncFailed(code: String?, errorClass: String? = null): String =
+            if (code == "reauth_needed" || code == "auth_failed" || errorClass == "reauth_needed") {
+                MIRROR_REAUTH_NEEDED
+            } else {
+                MIRROR_SYNC_FAILED
+            }
+
+        fun mirrorSyncDone(syncedCount: Int, pendingCount: Int): String = when {
+            pendingCount == 1 -> "Second cloud is still behind: 1 game."
+            pendingCount > 1 -> "Second cloud is still behind: $pendingCount games."
+            syncedCount > 0 -> "Second cloud is now in sync."
+            else -> "Both clouds are already in sync."
+        }
 
         fun signInFailed(
             service: SyncService,

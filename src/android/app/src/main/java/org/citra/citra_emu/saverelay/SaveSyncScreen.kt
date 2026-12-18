@@ -29,11 +29,19 @@ import org.citra.citra_emu.features.settings.ui.SettingsActivity
  * save-relay in the build [account] is null and the screen has no Save sync entry.
  */
 object SaveSyncScreen {
-    /** The account steps, or null when this build has no save-relay. */
-    fun account(context: Context): SaveSyncAccount? =
-        SaveSync.accountRelay(context)?.let {
-            SaveSyncAccount(it, SaveSync.needsSignInStore(context))
+    private var cachedAccount: SaveSyncAccount? = null
+
+    /** The shared account steps, or null when this build has no save-relay. */
+    @Synchronized
+    fun account(context: Context): SaveSyncAccount? {
+        cachedAccount?.let { return it }
+        val appContext = context.applicationContext
+        val created = SaveSync.accountRelay(appContext)?.let {
+            SaveSyncAccount(it, SaveSync.needsSignInStore(appContext))
         }
+        if (created != null) cachedAccount = created
+        return created
+    }
 
     /**
      * Opens the Save sync screen and immediately starts sign-in for the currently configured

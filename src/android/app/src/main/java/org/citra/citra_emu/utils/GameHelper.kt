@@ -11,6 +11,7 @@ import android.net.Uri
 import androidx.core.net.toUri
 import androidx.core.os.BundleCompat
 import androidx.preference.PreferenceManager
+import java.io.File
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.citra.citra_emu.CitraApplication
@@ -36,6 +37,14 @@ object GameHelper {
         val gamesUri = Uri.parse(gamesDir)
 
         addGamesRecursive(games, FileUtil.listFiles(gamesUri), 3)
+        if (!BuildUtil.isGooglePlayBuild) {
+            val privateRoot = context.getExternalFilesDir(null) ?: context.filesDir
+            val privateGamesDir = File(privateRoot, "games")
+            if (privateGamesDir.isDirectory) {
+                val seenPaths = games.mapTo(mutableSetOf()) { it.path }
+                addLocalGamesRecursive(games, seenPaths, privateGamesDir, 3)
+            }
+        }
         NativeLibrary.getInstalledGamePaths().forEach {
             games.add(
                 getGame(Uri.parse(it.path), isInstalled = true, addedToLibrary = true, it.mediaType)
@@ -82,6 +91,39 @@ object GameHelper {
                             Game.MediaType.GAME_CARD
                         )
                     )
+                }
+            }
+        }
+    }
+
+    private fun addLocalGamesRecursive(
+        games: MutableList<Game>,
+        seenPaths: MutableSet<String>,
+        dir: File,
+        depth: Int
+    ) {
+        if (depth <= 0) {
+            return
+        }
+
+        val children = dir.listFiles() ?: return
+        children.forEach { child ->
+            if (child.name.startsWith(".")) {
+                return@forEach
+            }
+            if (child.isDirectory) {
+                addLocalGamesRecursive(games, seenPaths, child, depth - 1)
+            } else if (Game.extensions.contains(child.extension.lowercase())) {
+                val nativeKey = "!" + child.absolutePath
+                if (seenPaths.add(nativeKey)) {
+                    val game = getGame(
+                        Uri.fromFile(child),
+                        isInstalled = false,
+                        addedToLibrary = true,
+                        Game.MediaType.GAME_CARD
+                    )
+                    seenPaths.add(game.path)
+                    games.add(game)
                 }
             }
         }

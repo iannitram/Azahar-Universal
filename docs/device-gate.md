@@ -1,10 +1,14 @@
 # Device Gate Checklist (#9, save-relay#399, save-relay#735)
 
-Hardware verification checklist for Azahar-Universal 1.0 on the owner's **New 3DS XL** and **Galaxy Tab S12+** (running a release-candidate linked build). Never commit or paste real saves, keys, or dumps into logs or issues (`SPEC.md` M8/W6).
+Hardware verification checklist for Azahar-Universal 1.0 on the owner's **New 3DS XL** and **Galaxy Tab S12+** (running a release-candidate linked build). Never commit or paste real saves, keys, or dumps into logs or issues (`SPEC.md` M8/M14/W6).
 
 ## Pre-flight Setup
 
-- [ ] **Build:** Linked arm64 APK (`assembleVanillaRelWithDebInfo` or `assembleVanillaRelease`) with `libsave_relay.so`, `assets/licenses/save-relay/LICENSE`, and `assets/licenses/save-relay/NOTICE` verified inside the APK.
+- [ ] **CI & `.aar` pin (#2, #8, #72):** Confirm the `#72` CI patch is applied, `save-relay.properties` has a non-empty `sha256=` pinned to a published release `.aar` (not a local checkout), and `android-linked` CI is green.
+- [ ] **Settings wiring (#71):** Confirm the `#71` `SettingsFragmentPresenter.kt` patch is applied so **Game library** and mirror re-auth are reachable from **Settings -> Save sync**.
+- [ ] **Build & M8 licences (#2, #8):** Linked arm64 APK (`assembleVanillaRelWithDebInfo` or `assembleVanillaRelease`) with `libsave_relay.so`, `assets/licenses/save-relay/LICENSE`, and `assets/licenses/save-relay/NOTICE` verified inside the APK.
+- [ ] **Minified/R8 reflection check (#8, #72):** On the minified build, open **Settings -> Save sync** and **Game library** and confirm neither falls back to unlinked/no-op (`proguard-rules.pro` keeps `SaveRelayLink`, `SaveRelayAccount`, `SaveRelayGameLibrary`, and `org.saverelay.**`).
+- [ ] **Design pass (#10):** Confirm `#10` is merged and verify Save sync settings, Nextcloud sign-in dialog, conflict/backup dialogs, and Game library on both phone and Galaxy Tab S12+ widths with plain-word copy and zero raw error codes.
 - [ ] **Side-by-side install (M11, #15):** Install **Azahar Universal** next to official Azahar on the Galaxy Tab S12+; confirm both icons appear and official Azahar's data is untouched.
 - [ ] **Licences screen (M8, #2):** Open **About -> Licences** and confirm **save-relay** (MIT) and its NOTICE appear.
 - [ ] **Smoke test (#2):** Run `SaveRelaySmokeTest` on arm64 device (passes all 3 tests).
@@ -12,17 +16,19 @@ Hardware verification checklist for Azahar-Universal 1.0 on the owner's **New 3D
 ## 1. Sign-in & Providers (M1, #5, #27, #28, #29, #36, #45)
 
 - [ ] **Firefox-default Custom Tab (#45):** Set Firefox as the tablet's default browser. Open **Settings -> Save sync -> Dropbox**; confirm sign-in opens in Chrome Custom Tab, completes, and returns cleanly to Save sync without leaving a stale browser tab on Back.
-- [ ] **Dropbox sign-in / sign-out (#27):** Confirm service name and account appear after sign-in; tap Sign out and confirm screen returns to "not signed in"; check `logcat` for zero tokens or credentials.
+- [ ] **Dropbox sign-in / sign-out (#27):** Confirm service name and account appear after sign-in (verify owner ruling on email vs. display name); tap Sign out and confirm screen returns to "not signed in"; check `logcat` for zero tokens or credentials.
 - [ ] **Google Drive sign-in / sign-out (#28):** Sign in, verify account display, sign out.
-- [ ] **Nextcloud sign-in / sign-out (#29):** Sign in against Nextcloud (WebDAV `PROPFIND`/`MKCOL`/`MOVE`/`COPY`), verify account display, sign out.
-- [ ] **Sign in again re-auth (#36):** Revoke/expire token on provider; launch a synced game and confirm the **"Sign in again"** notice action opens Save sync and starts re-authentication; also confirm tapping the provider row directly re-authenticates without signing out first.
-- [ ] **Activity recreation (#27):** With "Don't keep activities" enabled, complete a browser sign-in and confirm `SignInReturnActivity` returns to the Save sync submenu (not a blank settings menu).
+- [ ] **Nextcloud sign-in / sign-out (#29):** Complete pre-gate live Nextcloud container check; on device, verify invalid inputs (non-localhost `http://`, embedded `user:pass@`, query/fragment, multiline user/password) are rejected with plain notices before any network call, wrong app password preserves prior signed-in state without echoing the password, and valid WebDAV (`PROPFIND`/`MKCOL`/`MOVE`/`COPY`) signs in and out cleanly.
+- [ ] **Sign in again re-auth (#36):** Revoke/expire token on provider; verify auth-expiry during game launch, quit push, background checkpoint, and backup restore sets `needsSignIn` and prompts **"Sign in again"** to open Save sync and re-authenticate; confirm tapping the provider row directly re-authenticates without signing out first.
+- [ ] **Activity recreation & URL safety (#27, #45):** With "Don't keep activities" enabled, complete a browser sign-in and confirm `SignInReturnActivity` returns to the Save sync submenu via `SettingsActivity.ARG_MENU_TAG`; confirm blocked/unavailable browsers fail with a plain notice rather than crashing.
 
-## 2. Save Sync Lifecycle & Console Round Trip (M2, M3, M4, M6, M7, M10, M13, #4, #12, #17)
+## 2. Save Sync Lifecycle & Console Round Trip (M2, M3, M4, M6, M7, M10, M13, #4, #12, #17, #32, #38, #55)
 
 - [ ] **Console -> Tablet (M2, M7):** Save a 3DS title on the New 3DS XL and push via the console Wi-Fi app (`save-relay#341`). Start the same title in Azahar-Universal on the Galaxy Tab S12+ and confirm it loads the exact console save.
 - [ ] **Open-elsewhere mark (M4):** While the title is open on the tablet, check from the console/second device that the title reports open on the tablet.
-- [ ] **Background checkpoint & real flush (M4, #12):** Make an in-game save (real gameplay, not `adb`), press Home to background Azahar-Universal, wait ~5 s, and verify the checkpoint pushed while keeping the open-elsewhere mark. Force-stop Azahar-Universal and confirm the saved progress is present on the server.
+- [ ] **Background checkpoint, KeepAlive & real flush (M4, #12, #32):** Make an in-game save (real gameplay, not `adb`), press Home to background Azahar-Universal, wait ~5 s, and verify the **"Saving your game to the cloud…"** `dataSync` notification appears and clears automatically once the checkpoint pushes while keeping the open-elsewhere mark. Force-stop Azahar-Universal and confirm the saved progress is present on the server.
+- [ ] **Failed checkpoint & torn-save guard (#12, #38, #55):** Trigger a background checkpoint while offline; confirm next launch displays the plain failed-checkpoint notice (or uploaded notice once synced) and clears the flag. Return immediately to the game after backgrounding and confirm any torn copy is discarded cleanly.
+- [ ] **Interrupted-write recovery (`SaveSet` & `TitleSyncPrefs`):** Sanity-check force-stop during an active sync; confirm `SaveMap.recover()` / `rollbackSwaps()` leaves local save + extdata consistent and atomic `TitleSyncPrefs` writes keep per-game sync settings intact.
 - [ ] **Tablet -> Console (M3, M7):** Make a new in-game save on the tablet, quit via the in-game menu, confirm quit push completes and clears the open-elsewhere mark, and load that save on the New 3DS XL.
 - [ ] **Extdata parity (M13, #16, #61):** Repeat round trip with a title that stores progress in extdata; confirm both save and extdata move together and no shared extdata is touched.
 - [ ] **Offline start (M6):** Turn on Airplane mode, launch a synced game, confirm plain-word offline notice appears and the game boots on the local save untouched.
@@ -30,14 +36,16 @@ Hardware verification checklist for Azahar-Universal 1.0 on the owner's **New 3D
 
 ## 3. Conflicts & Backups (M5, M12, #6)
 
-- [ ] **Newer remote / newer local / tie:** Modify save on both devices; confirm newest wins, a plain notice appears, and the losing copy appears in **Game menu -> Save backups**.
-- [ ] **Restore:** Restore the older backup from **Save backups**; confirm the game loads the restored save and the replaced copy is kept as a backup.
-- [ ] **10-backup cap (M12):** Confirm **Save backups** never displays more than 10 entries.
+- [ ] **Newer remote & newer local (#6):** Modify save on both devices with distinct timestamps; confirm newest wins, the notice says `"is newer, so it is kept"`, and the losing copy appears in **Game menu -> Save backups**.
+- [ ] **Tie case wording (#6):** On identical timestamps, confirm the service copy is kept and the notice omits `"is newer"` (`"Both changed: <game>'s save from the service is kept. The save from this device is kept as a backup."`).
+- [ ] **Backup labels (#6):** In **Game menu -> Save backups**, confirm timestamps render as `<device>, YYYY-MM-DD HH:mm:ss UTC` (never raw `T...Z` or offset strings).
+- [ ] **Restore (#6):** Restore the older backup from **Save backups**; confirm the game loads the restored save and the replaced copy is kept as a backup.
+- [ ] **10-backup cap (M12, #6):** Confirm **Save backups** never displays more than 10 entries (`BackupList.parse` client cap); record status of the open owner ruling / `save-relay` server-side `retain_entries` follow-up for conflict-loser backups.
 
 ## 4. Mirrored Clouds & 3DS Game Library (X24 / save-relay#732, X25 / save-relay#733, X27 / save-relay#735)
 
-- [ ] **Second-cloud mirror (X24):** Add a second cloud in **Settings -> Save sync**, verify plain-word mirror status, trigger **Sync now**, verify pending catch-up notice when mirror falls behind, and test **Remove**.
-- [ ] **3DS Game Library (X25):** Install a published 3DS title over mirrored clouds, test Cancel mid-download, verify primary-to-secondary failover, verify installed title launches in Azahar, and verify Remove deletes only the game directory without touching `sdmc/` save folders.
+- [ ] **Second-cloud mirror (X24):** Add a second cloud in **Settings -> Save sync**, verify plain-word mirror status, test concurrent **Sync now** double-tap busy-guard, verify pending catch-up notice when mirror falls behind, verify mirror **Sign in again** re-auth when the second cloud token expires, and test **Remove** (confirming primary saves stay untouched).
+- [ ] **3DS Game Library (X25):** Install a published 3DS title over mirrored clouds, verify live progress bar + **Cancel** mid-download + **Resume** from checkpoint, verify insufficient free-space refusal (`NO_SPACE` plain notice), verify primary-to-secondary failover, verify app-private `games/` auto-scan lists and launches the installed title in Azahar without an extra SAF grant, and verify **Remove** deletes only the game directory without touching `sdmc/` save folders.
 
 ## Sign-off Record
 

@@ -262,7 +262,12 @@ class SyncEngine(
                     resolve = when (conflicts) {
                         // #6: the newer copy is kept, the other one stays in save-relay's backups.
                         ConflictRule.NEWEST_WINS -> Conflict.resolve(answer.server, answer.local)
-                            .also { ui.notice(Words.conflictKept(title.name, it == KEEP_LOCAL)) }
+                            .also { choice ->
+                                val tied = Conflict.isTieOrUnparseable(answer.server, answer.local)
+                                ui.notice(
+                                    Words.conflictKept(title.name, choice == KEEP_LOCAL, tied)
+                                )
+                            }
 
                         ConflictRule.ASK -> when (
                             ui.askConflict(title.name, answer.server, answer.local)
@@ -643,11 +648,15 @@ object Words {
     fun couldNotRead(game: String) =
         "Couldn't read $game's save folder, so it was not synced. It starts on the save on this device."
 
-    fun conflictKept(game: String, keptLocal: Boolean): String {
-        val newer = if (keptLocal) "this device" else "the service"
-        val older = if (keptLocal) "the service" else "this device"
-        return "Both changed: $game's save from $newer is newer, so it is kept. " +
-            "The save from $older is kept as a backup."
+    fun conflictKept(game: String, keptLocal: Boolean, tied: Boolean = false): String {
+        val kept = if (keptLocal) "this device" else "the service"
+        val backup = if (keptLocal) "the service" else "this device"
+        if (tied) {
+            return "Both changed: $game's save from $kept is kept. " +
+                "The save from $backup is kept as a backup."
+        }
+        return "Both changed: $game's save from $kept is newer, so it is kept. " +
+            "The save from $backup is kept as a backup."
     }
 
     fun restored(game: String) =

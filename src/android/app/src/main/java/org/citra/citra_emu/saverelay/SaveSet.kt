@@ -651,8 +651,10 @@ object SaveMap {
         // partway through a multi-folder swap can still roll back every earlier folder.
         for (s in swaps) {
             if (committed && fs.isDirectory(s.staging)) {
-                fs.deleteTree(s.replaced)
-                if (fs.exists(s.target)) fs.rename(s.target, s.name + REPLACED_SUFFIX)
+                if (fs.exists(s.target)) {
+                    fs.deleteTree(s.replaced)
+                    fs.rename(s.target, s.name + REPLACED_SUFFIX)
+                }
                 fs.rename(s.staging, s.name)
             } else if (!committed && !fs.exists(s.target) && fs.isDirectory(s.replaced)) {
                 fs.rename(s.replaced, s.name)
@@ -689,19 +691,31 @@ object SaveMap {
         val ids = (extdataIds.map { AzaharLayout.requireExtdataId(it) } + markIds).distinct()
         val swaps = listOf(saveSwap(titleId), pendingSwap(titleId)) +
             ids.mapNotNull { e -> AzaharLayout.extdataDir(fs, e)?.let { extdataSwap(it, e) } }
+        var firstError: Exception? = null
         for (s in swaps) {
-            if (fs.isDirectory(s.replaced)) {
-                if (fs.exists(s.target) && !fs.isDirectory(s.staging)) {
-                    fs.deleteTree(s.target)
+            try {
+                if (fs.isDirectory(s.replaced)) {
+                    if (fs.exists(s.target) && !fs.isDirectory(s.staging)) {
+                        fs.deleteTree(s.target)
+                    }
+                    if (!fs.exists(s.target)) {
+                        fs.rename(s.replaced, s.name)
+                    }
                 }
-                if (!fs.exists(s.target)) {
-                    fs.rename(s.replaced, s.name)
+                fs.deleteTree(s.staging)
+                if (fs.exists(s.target)) {
+                    fs.deleteTree(s.replaced)
                 }
+            } catch (e: Exception) {
+                if (firstError == null) firstError = e else firstError.addSuppressed(e)
             }
-            fs.deleteTree(s.staging)
-            fs.deleteTree(s.replaced)
         }
-        fs.deleteTree(mark)
+        try {
+            fs.deleteTree(mark)
+        } catch (e: Exception) {
+            if (firstError == null) firstError = e else firstError.addSuppressed(e)
+        }
+        firstError?.let { throw it }
     }
 
     private fun checkIncoming(incoming: List<IncomingFile>) {
@@ -710,6 +724,12 @@ object SaveMap {
         paths.forEach { AzaharLayout.requireSafeRelative(it) }
         if (paths.none { it.startsWith(SAVEDATA_PREFIX) }) {
             throw SaveWriteException("a pulled save has no save data")
+        }
+        paths.firstOrNull {
+            (!it.startsWith(SAVEDATA_PREFIX) && !it.startsWith(EXTDATA_PREFIX)) ||
+                it.split('/').any { seg -> seg.startsWith(RESERVED_PREFIX) }
+        }?.let {
+            throw SaveWriteException("'$it' is outside savedata/ and extdata/ or reserved")
         }
         if (paths.toSet().size != paths.size) {
             throw SaveWriteException("a path appears twice in the pulled save")

@@ -7,7 +7,10 @@ package org.citra.citra_emu.saverelay
 
 import java.time.Instant
 import java.time.OffsetDateTime
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeParseException
+import java.util.Locale
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -35,6 +38,13 @@ object Conflict {
         }
     }
 
+    /** True when both sides have the same instant or either timestamp is missing/unparseable. */
+    fun isTieOrUnparseable(server: RelaySide?, local: RelaySide?): Boolean {
+        val serverTime = instant(server?.time)
+        val localTime = instant(local?.time)
+        return serverTime == null || localTime == null || serverTime == localTime
+    }
+
     private fun instant(text: String?): Instant? = text?.let {
         try {
             OffsetDateTime.parse(it).toInstant()
@@ -47,8 +57,21 @@ object Conflict {
 /** A backup of a title: a history entry that is not the service's current save (M4). */
 data class Backup(val entry: String, val device: String, val time: String)
 
-/** What the backups menu shows for a backup, e.g. "tablet, 2026-12-14 18:30 UTC". */
-fun Backup.label(): String = "$device, " + time.replace('T', ' ').removeSuffix("Z") + " UTC"
+private val BACKUP_TIME_FORMAT: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss 'UTC'", Locale.US).withZone(ZoneOffset.UTC)
+
+/** What the backups menu shows for a backup, e.g. "tablet, 2026-12-14 18:30:00 UTC". */
+fun Backup.label(): String {
+    val formattedTime = time.trim().takeIf { it.isNotEmpty() }?.let { raw ->
+        try {
+            BACKUP_TIME_FORMAT.format(OffsetDateTime.parse(raw).toInstant())
+        } catch (e: DateTimeParseException) {
+            raw
+        }
+    }
+    val parts = listOfNotNull(device.trim().takeIf { it.isNotEmpty() }, formattedTime)
+    return if (parts.isNotEmpty()) parts.joinToString(", ") else entry
+}
 
 object BackupList {
     /** Maximum backups shown per game (SPEC M12). */
@@ -70,7 +93,7 @@ object BackupList {
             val row = element as? JsonObject ?: return@mapNotNull null
             if ((row["current"] as? JsonPrimitive)?.booleanOrNull != false) return@mapNotNull null
             Backup(
-                entry = row.text("entry") ?: return@mapNotNull null,
+                entry = row.text("entry")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null,
                 device = row.text("device") ?: "",
                 time = row.text("time") ?: ""
             )

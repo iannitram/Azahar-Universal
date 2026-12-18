@@ -5,6 +5,9 @@
 package org.citra.citra_emu.saverelay
 
 import java.io.File
+import java.io.FileOutputStream
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.Properties
 import java.util.concurrent.ConcurrentHashMap
 
@@ -69,8 +72,29 @@ class FileSyncPreferenceStore(private val file: File) : SyncPreferenceStore {
     }
 
     private fun saveLocked(props: Properties) {
-        file.parentFile?.mkdirs()
-        file.outputStream().use { props.store(it, null) }
+        val parent = file.parentFile
+        parent?.mkdirs()
+        val tmp = File(parent ?: File("."), "${file.name}.tmp")
+        try {
+            FileOutputStream(tmp).use { out ->
+                props.store(out, null)
+                out.flush()
+                out.fd.sync()
+            }
+            try {
+                Files.move(
+                    tmp.toPath(),
+                    file.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING,
+                    StandardCopyOption.ATOMIC_MOVE
+                )
+            } catch (_: Exception) {
+                Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            }
+        } catch (e: Exception) {
+            tmp.delete()
+            throw e
+        }
     }
 }
 

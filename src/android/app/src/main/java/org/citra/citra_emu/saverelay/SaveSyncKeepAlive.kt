@@ -98,14 +98,22 @@ object KeepAliveWork {
  * The keep-alive decisions, free of Android types so a JVM test reaches them. [enqueue] does the
  * actual unique-work enqueue.
  */
-class KeepAliveScheduler(private val enqueue: () -> Unit) {
+class KeepAliveScheduler(
+    private val enqueue: () -> Unit,
+    private val counter: KeepAliveCounter = KeepAliveWork.counter
+) {
     /**
      * Registers a push and enqueues the keep-alive. Every begin enqueues, not only the 0 -> 1 one:
      * a worker that returned at the ceiling leaves later pushes with no live job.
      */
     fun begin() {
-        KeepAliveWork.counter.begin()
+        counter.begin()
         enqueueQuietly()
+    }
+
+    /** Unregisters a push from [counter]. */
+    fun end() {
+        counter.end()
     }
 
     /**
@@ -113,7 +121,7 @@ class KeepAliveScheduler(private val enqueue: () -> Unit) {
      * this worker is about to return and stop keeping the process alive.
      */
     fun afterCeiling(idle: Boolean) {
-        if (!idle) enqueueQuietly()
+        if (!idle && counter.busy > 0) enqueueQuietly()
     }
 
     private fun enqueueQuietly() {
@@ -137,7 +145,7 @@ class WorkKeepAlive(private val scheduler: KeepAliveScheduler = KeepAliveWork.sc
     }
 
     override fun end() {
-        KeepAliveWork.counter.end()
+        scheduler.end()
     }
 }
 
@@ -149,7 +157,9 @@ class WorkKeepAlive(private val scheduler: KeepAliveScheduler = KeepAliveWork.sc
 class KeepAliveWorker(context: Context, params: WorkerParameters) : Worker(context, params) {
     override fun doWork(): Result {
         val idle = KeepAliveWork.counter.awaitIdle(KeepAliveWork.CEILING_MS)
-        KeepAliveWork.scheduler.afterCeiling(idle)
+        if (!isStopped) {
+            KeepAliveWork.scheduler.afterCeiling(idle)
+        }
         return Result.success()
     }
 
@@ -171,7 +181,7 @@ class KeepAliveWorker(context: Context, params: WorkerParameters) : Worker(conte
 
     private fun createChannel() {
         val manager = applicationContext.getSystemService(NotificationManager::class.java)
-        manager.createNotificationChannel(
+        manager?.createNotificationChannel(
             NotificationChannel(CHANNEL_ID, "Save sync", NotificationManager.IMPORTANCE_LOW)
         )
     }

@@ -19,6 +19,7 @@ import android.widget.TextView
 import androidx.browser.customtabs.CustomTabsClient
 import androidx.browser.customtabs.CustomTabsIntent
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import java.util.Locale
 import org.citra.citra_emu.R
 import org.citra.citra_emu.features.settings.ui.SettingsActivity
 
@@ -78,9 +79,11 @@ object SaveSyncScreen {
     fun openPage(activity: Activity, url: String) {
         if (activity.isFinishing || activity.isDestroyed) return
         val uri = Uri.parse(url)
+        val scheme = uri.scheme?.lowercase(Locale.ROOT)
+        if (scheme != "https" && scheme != "http") return
         val installed = activity.packageManager
             .queryIntentServices(Intent("android.support.customtabs.action.CustomTabsService"), 0)
-            .map { it.serviceInfo.packageName }
+            .mapNotNull { it.serviceInfo?.packageName }
             .distinct()
         val systemDefault = CustomTabsClient.getPackageName(activity, null)
         val pkg = TabProvider.choose(installed, systemDefault)
@@ -94,10 +97,12 @@ object SaveSyncScreen {
                     tab.launchUrl(activity, uri)
                 },
                 openView = { activity.startActivity(Intent(Intent.ACTION_VIEW, uri)) },
-                notFound = { it is ActivityNotFoundException }
+                notFound = { it is ActivityNotFoundException || it is SecurityException }
             )
         } catch (e: ActivityNotFoundException) {
             // No browser at all: the sign-in waits until it times out or is cancelled.
+        } catch (e: SecurityException) {
+            // Blocked by profile/device policy: sign-in waits until it times out or is cancelled.
         }
     }
 

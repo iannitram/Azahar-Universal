@@ -52,6 +52,18 @@ class ConflictTest {
     }
 
     @Test
+    fun whitespacePaddedTimestampsResolveCorrectly() {
+        assertEquals(
+            SyncEngine.KEEP_LOCAL,
+            Conflict.resolve(side("  $server  "), RelaySide("tablet", " $later\n", null))
+        )
+        assertEquals(
+            SyncEngine.KEEP_SERVER,
+            Conflict.resolve(side(" $later "), RelaySide("tablet", " $server ", null))
+        )
+    }
+
+    @Test
     fun backupsAreReadNewestFirstWithoutTheCurrentSave() {
         val line = """{"ok":true,"command":"history","data":{"game":"3ds-0004000000f0e100",""" +
             """"current":"current","entries":[""" +

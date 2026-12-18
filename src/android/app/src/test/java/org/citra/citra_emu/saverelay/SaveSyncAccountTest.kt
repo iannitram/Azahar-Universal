@@ -318,6 +318,18 @@ class SaveSyncAccountTest {
     }
 
     @Test
+    fun nextcloudRejectsColonInUserName() {
+        assertEquals(
+            SaveSyncAccount.Words.NEXTCLOUD_USER_INVALID,
+            SaveSyncAccount.validateNextcloud("https://cloud.example.test", "ada:bob", "app-pass")
+        )
+        val screen = account.signInNextcloud("https://cloud.example.test", "ada:bob", "app-pass")
+        assertNull(screen.signedIn)
+        assertEquals(SaveSyncAccount.Words.NEXTCLOUD_USER_INVALID, screen.note)
+        assertFalse(relay.calls.contains("setupNextcloud"))
+    }
+
+    @Test
     fun nextcloudWrongPasswordPreservesPreviousStateAndNeverEchoesPassword() {
         relay.status = FakeAccountRelay.signedInStatus("dropbox", FakeAccountRelay.ACCOUNT)
         relay.setupNextcloudAnswer = FakeAccountRelay.error("auth_failed")

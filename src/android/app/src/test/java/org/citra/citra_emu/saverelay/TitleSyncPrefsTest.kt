@@ -156,6 +156,19 @@ class TitleSyncPrefsTest {
     }
 
     @Test
+    fun corruptPropertiesFileFallsBackToDefaultEnabledWithoutCrashing() {
+        val prefsFile = File(tmp.newFolder("corrupt-prefs"), "save_sync_prefs.properties")
+        prefsFile.writeText("sync_title_$idA=\\uZZZZ\n")
+
+        val prefs = TitleSyncPrefs(FileSyncPreferenceStore(prefsFile))
+        assertTrue(prefs.isSyncEnabled(titleIdA))
+
+        prefs.setSyncEnabled(titleIdA, false)
+        val reloaded = TitleSyncPrefs(FileSyncPreferenceStore(prefsFile))
+        assertFalse(reloaded.isSyncEnabled(titleIdA))
+    }
+
+    @Test
     fun switchingBackOnSyncsOnNextStartAndAppliesConflictRule() {
         prepareLocal(idA, "v1".toByteArray())
         val service = FakeService()

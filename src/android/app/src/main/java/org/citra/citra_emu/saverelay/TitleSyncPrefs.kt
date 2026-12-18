@@ -8,6 +8,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.util.Locale
 import java.util.Properties
 import java.util.concurrent.ConcurrentHashMap
 
@@ -66,7 +67,11 @@ class FileSyncPreferenceStore(private val file: File) : SyncPreferenceStore {
     private fun loadLocked(): Properties {
         val props = Properties()
         if (file.isFile) {
-            file.inputStream().use { props.load(it) }
+            try {
+                file.inputStream().use { props.load(it) }
+            } catch (_: IllegalArgumentException) {
+                props.clear()
+            }
         }
         return props
     }
@@ -127,7 +132,7 @@ class TitleSyncPrefs(private val store: SyncPreferenceStore) {
         setSyncEnabled(AzaharLayout.titleId(titleId), enabled)
 
     private fun keyFor(titleId: String): String =
-        "$KEY_PREFIX${titleId.trim().lowercase()}"
+        "$KEY_PREFIX${titleId.trim().lowercase(Locale.ROOT)}"
 
     companion object {
         private const val KEY_PREFIX = "sync_enabled_"

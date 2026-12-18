@@ -1,6 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Copyright 2026 Azahar-Universal contributors. Licensed under GPLv3 or any later version. -->
-<!-- Before Android 12: the save-relay credentials stay out of the full backup (docs/android.md, "Credentials"). -->
+<!-- Before Android 12: save-relay credentials, config, local sync state, and per-device prefs stay out of full backup (docs/android.md, "Credentials"). -->
 <full-backup-content>
     <exclude domain="file" path="save-relay-credentials"/>
+    <exclude domain="file" path="relay-config"/>
+    <exclude domain="file" path="relay-data"/>
+    <exclude domain="file" path="save-sync"/>
+    <exclude domain="file" path="game-library-state"/>
+    <exclude domain="sharedpref" path="save_sync_prefs.xml"/>
 </full-backup-content>

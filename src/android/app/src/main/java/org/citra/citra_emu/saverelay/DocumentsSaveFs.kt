@@ -58,7 +58,9 @@ class DocumentsSaveFs(private val resolver: ContentResolver, private val treeUri
             val idIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
             val nameIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
             val mimeIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
-            if (idIdx < 0 || nameIdx < 0) return results
+            if (idIdx < 0 || nameIdx < 0) {
+                throw IOException("documents provider missing required columns")
+            }
             while (c.moveToNext()) {
                 val docId = c.getString(idIdx) ?: continue
                 val name = c.getString(nameIdx) ?: continue

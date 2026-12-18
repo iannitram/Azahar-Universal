@@ -9,6 +9,7 @@ package org.citra.citra_emu.saverelay
 
 import java.net.ServerSocket
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.SocketPolicy
@@ -290,5 +291,35 @@ class RelayHttpTest {
         assertNotNull(answer)
         assertEquals(200, answer!!.status)
         assertFalse(answer.headers, answer.headers.contains("Retry-After:"))
+    }
+
+    @Test
+    fun defaultCallTimeoutZeroAllowsStreamingResponses() {
+        server.enqueue(MockResponse().setResponseCode(200).setBody("streamed"))
+        val unlimited = RelayHttp(connectTimeoutMs = 2_000, readTimeoutMs = 2_000)
+
+        val answer = unlimited.send("GET", url("/bulk"), null, ByteArray(0), 0)
+
+        assertNotNull(answer)
+        assertEquals(200, answer!!.status)
+    }
+
+    @Test
+    fun explicitCallTimeoutAbortsSlowResponse() {
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody("too-slow")
+                .setHeadersDelay(500, TimeUnit.MILLISECONDS)
+        )
+        val bounded = RelayHttp(
+            connectTimeoutMs = 2_000,
+            readTimeoutMs = 2_000,
+            callTimeoutMs = 50
+        )
+
+        val answer = bounded.send("GET", url("/slow"), null, ByteArray(0), 0)
+
+        assertNull(answer)
     }
 }

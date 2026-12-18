@@ -290,7 +290,7 @@ class SettingsActivity :
     }
 
     companion object {
-        private const val ARG_MENU_TAG = "menu_tag"
+        internal const val ARG_MENU_TAG = "menu_tag"
         private const val ARG_GAME_ID = "game_id"
         private const val ARG_GAME_TITLE = "game_title"
         private const val ARG_AUTO_SIGN_IN = "save_sync_auto_sign_in"

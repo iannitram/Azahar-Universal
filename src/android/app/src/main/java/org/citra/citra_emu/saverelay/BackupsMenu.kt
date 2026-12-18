@@ -59,10 +59,10 @@ object BackupsMenu {
             }
             current = current.baseContext
         }
-        return true
+        return false
     }
 
     private fun toast(context: Context, text: String) {
-        Toast.makeText(context, text, Toast.LENGTH_LONG).show()
+        Toast.makeText(context.applicationContext, text, Toast.LENGTH_LONG).show()
     }
 }

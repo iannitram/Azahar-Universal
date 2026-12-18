@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="game_library_title">Game library</string>
+    <string name="game_library_unavailable">Game library is not available in this build.</string>
+    <string name="game_library_not_signed_in">Sign in to Save sync to browse and install games.</string>
+    <string name="game_library_loading">Checking published games…</string>
+    <string name="game_library_empty">No 3DS games have been published for Android yet.</string>
+    <string name="game_library_free_space">Free space: %1$s</string>
+    <string name="game_library_status_installed">Installed</string>
+    <string name="game_library_status_not_installed">Not installed</string>
+    <string name="game_library_status_update">Update available</string>
+    <string name="game_library_size">Size: %1$s</string>
+    <string name="game_library_remaining">%1$s remaining</string>
+    <string name="game_library_action_install">Install</string>
+    <string name="game_library_action_resume">Resume</string>
+    <string name="game_library_action_update">Update</string>
+    <string name="game_library_action_cancel">Cancel</string>
+    <string name="game_library_action_remove">Remove</string>
+    <string name="game_library_action_refresh">Refresh</string>
+    <string name="game_library_action_close">Close</string>
+    <string name="game_library_downloading">Downloading %1$s (%2$s / %3$s)</string>
+    <string name="game_library_confirm_remove_title">Remove %1$s?</string>
+    <string name="game_library_confirm_remove_message">This deletes only the installed game files. Your saves are untouched.</string>
+    <string name="game_library_notification_title">Azahar game download</string>
+    <string name="game_library_notification_text">Downloading game files…</string>
+    <string name="game_library_notification_paused">Game download paused. Open Azahar to resume.</string>
+</resources>

@@ -72,14 +72,14 @@ All items below are on `master` unless noted otherwise.
 - `src/android/app/proguard-rules.pro`: keep rules for `org.saverelay.**`, `* implements org.saverelay.SaveRelayHost`, `SaveRelayLink`/`SaveRelayAccount`/`SaveRelayGameLibrary`, `ExheaderReader`, and `KeepAliveWorker`.
 - `src/android/app/src/saveRelay/java/` and `src/android/app/src/androidTest/saveRelay/`. Fork-only.
 
-**Save mapping, sync engine, sign-in, mirror & Game Library (#3-#6, #12, #16, #17, #27-#36, #45, #732, #733)**:
+**Save mapping, sync engine, sign-in, mirror & Game Library (#3-#6, #12, #16, #17, #27-#36, #45, S1, S2, #732, #733)**:
 - `src/android/app/src/main/java/org/citra/citra_emu/saverelay/` (the whole package) and its tests in `src/android/app/src/test/java/org/citra/citra_emu/saverelay/`. Fork-only. If upstream renames the `org.citra.citra_emu` package, move these with it.
 - `src/android/app/src/main/res/values/save_relay_strings.xml` and `save_relay_library_strings.xml`. Fork-only.
 
 **Upstream Kotlin/layout hook sites**:
 - `src/android/app/src/main/java/org/citra/citra_emu/activities/EmulationActivity.kt`: `SaveSync.attach`, `cancelCurrent`, `awaitQuit`, `foregrounded`, `checkpointCurrent`, `detach`.
 - `src/android/app/src/main/java/org/citra/citra_emu/fragments/EmulationFragment.kt`: `SaveSync.open`, `sync?.cancel()`, `sync?.beforeBoot()`, `sync?.gameEnded()`.
-- `src/android/app/src/main/java/org/citra/citra_emu/adapters/GameAdapter.kt` and `src/android/app/src/main/res/layout/dialog_about_game.xml`: `about_game_backups` (`BackupsMenu.show`) and `about_game_sync_switch` (`SaveSync.canSyncGame` / `isGameSyncEnabled` / `setGameSyncEnabled`).
+- `src/android/app/src/main/java/org/citra/citra_emu/adapters/GameAdapter.kt` and `src/android/app/src/main/res/layout/dialog_about_game.xml`: `about_game_backups` (`BackupsMenu.show`), `about_game_sync_switch` (`SaveSync.canSyncGame` / `isGameSyncEnabled` / `setGameSyncEnabled`), `about_game_sync_skipped` (`SaveSync.skipReason`, S1), and `about_game_sync_now` (`SaveSync.canSyncNow` -> `SyncNowMenu.run`, S2).
 - `src/android/app/src/main/java/org/citra/citra_emu/utils/GameHelper.kt`: `addLocalGamesRecursive` scan of app-private `games/` (non-Google-Play builds).
 - `src/android/app/src/main/java/org/citra/citra_emu/features/settings/model/CitraSettings.kt`, `.../ui/SettingsActivity.kt`, and `.../ui/SettingsFragmentPresenter.kt`: `SECTION_SAVE_SYNC`, `ARG_MENU_TAG`, `SaveSyncScreen.setForeground`, `launchSaveSyncSignIn`, and Save sync / mirror / Game Library settings rows.
 

@@ -15,7 +15,7 @@ class UnsafeTitleList(entries: Map<String, String>) {
             val trimmed = reason.trim()
             if (trimmed.isEmpty()) continue
             val normalized = try {
-                AzaharLayout.normalizeTitleId(rawId)
+                AzaharLayout.normalizeTitleId(rawId.trim())
             } catch (_: LayoutException) {
                 continue
             }
@@ -26,7 +26,7 @@ class UnsafeTitleList(entries: Map<String, String>) {
     /** Plain-word reason why [titleId] is skipped, or null when the title is safe to sync. */
     fun reasonFor(titleId: String): String? {
         val normalized = try {
-            AzaharLayout.normalizeTitleId(titleId)
+            AzaharLayout.normalizeTitleId(titleId.trim())
         } catch (_: LayoutException) {
             return null
         }
@@ -56,7 +56,7 @@ class UnsafeTitleList(entries: Map<String, String>) {
  */
 object UnsafeTitles {
     private const val ONLINE_ONLY_REASON =
-        "This title stores progress with an online service, so its save cannot safely sync."
+        "This game stores progress online, so its save stays on this device instead of syncing."
 
     private val defaultList = UnsafeTitleList(
         mapOf(

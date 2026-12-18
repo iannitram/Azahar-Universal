@@ -233,11 +233,9 @@
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/about_game_sync_now"
-                style="@style/Widget.Material3.Button.TonalButton.Icon"
+                style="@style/Widget.Material3.Button.TonalButton"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="8dp"
-                android:contentDescription="@string/save_sync_now"
                 android:text="@string/save_sync_now"
                 android:visibility="gone" />
 
@@ -264,10 +262,14 @@
 
             <TextView
                 android:id="@+id/about_game_sync_skipped"
-                style="?attr/textAppearanceBodyMedium"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="12dp"
+                android:accessibilityLiveRegion="polite"
+                android:focusable="true"
+                android:textAlignment="viewStart"
+                android:textAppearance="?attr/textAppearanceBodyMedium"
+                android:textColor="?attr/colorOnSurfaceVariant"
                 android:visibility="gone"
                 app:layout_constraintEnd_toEndOf="parent"
                 app:layout_constraintStart_toStartOf="parent"

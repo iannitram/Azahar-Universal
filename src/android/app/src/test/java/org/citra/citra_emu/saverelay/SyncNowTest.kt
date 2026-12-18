@@ -6,6 +6,7 @@
 package org.citra.citra_emu.saverelay
 
 import java.io.File
+import java.util.concurrent.Executors
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -193,5 +194,167 @@ class SyncNowTest {
         assertEquals("not_started_yet", result.outcome)
         assertNull(service.mark)
         assertTrue(result.notice!!.contains("Start it once here"))
+    }
+
+    @Test
+    fun syncNowPushFailureAfterPullMarksPushWaitingAndRetryClearsMark() {
+        val userDir = setupUserDir("old-local".toByteArray())
+        val workDir = tmp.newFolder("work-partial")
+        val service = FakeService()
+        val relay = object : RelayClient {
+            val inner = FakeRelay(service, device = "tablet")
+            var failNextPush = false
+
+            override fun pull(manifestJson: String, savesDir: String, resolve: String?) =
+                inner.pull(manifestJson, savesDir, resolve)
+
+            override fun push(manifestJson: String, savesDir: String, resolve: String?): String {
+                if (failNextPush) {
+                    failNextPush = false
+                    return """{"ok":false,"command":"push",""" +
+                        """"error":{"code":"io","message":"drop"}}"""
+                }
+                return inner.push(manifestJson, savesDir, resolve)
+            }
+
+            override fun checkpoint(manifestJson: String, savesDir: String, resolve: String?) =
+                inner.checkpoint(manifestJson, savesDir, resolve)
+
+            override fun status(manifestJson: String, savesDir: String) =
+                inner.status(manifestJson, savesDir)
+
+            override fun history(game: String) = inner.history(game)
+
+            override fun restore(manifestJson: String, savesDir: String, entry: String) =
+                inner.restore(manifestJson, savesDir, entry)
+        }
+        val engine = SyncEngine(
+            relay,
+            FileSaveFs(userDir),
+            workDir,
+            conflicts = ConflictRule.NEWEST_WINS
+        )
+        val ui = RecordingPrompter()
+
+        assertTrue(engine.syncNow(title, ui).ok)
+        service.pushFrom("console", mapOf("savedata/main.sav" to "from-console".toByteArray()))
+        relay.failNextPush = true
+
+        val partial = engine.syncNow(title, ui)
+        assertFalse(partial.ok)
+        assertEquals("from-console", readLocalSave(userDir))
+        assertTrue(engine.pushWaiting(title))
+        assertFalse(partial.notice!!.contains("unchanged"))
+
+        val retry = engine.syncNow(title, ui)
+        assertTrue(retry.ok)
+        assertFalse(engine.pushWaiting(title))
+        assertNull(service.mark)
+    }
+
+    @Test
+    fun syncNowResolvesConflictKeepingNewerLocalAndClearsMark() {
+        val userDir = setupUserDir("base".toByteArray())
+        val workDir = tmp.newFolder("work-local-wins")
+        val service = FakeService()
+        val relay = FakeRelay(service, device = "tablet")
+        val engine = SyncEngine(
+            relay,
+            FileSaveFs(userDir),
+            workDir,
+            conflicts = ConflictRule.NEWEST_WINS
+        )
+        val ui = RecordingPrompter()
+
+        assertTrue(engine.syncNow(title, ui).ok)
+        service.pushFrom("console", mapOf("savedata/main.sav" to "console-older".toByteArray()))
+        relay.localSavedAt = service.current!!.time + 120
+        File(userDir, "${AzaharLayout.saveDir(titleId)}/main.sav").writeText("tablet-newer")
+        ui.notices.clear()
+
+        val result = engine.syncNow(title, ui)
+        assertTrue(result.ok)
+        assertEquals("tablet-newer", String(service.current!!.files["savedata/main.sav"]!!))
+        assertNull(service.mark)
+        assertTrue(result.notice!!.contains("this device is newer"))
+    }
+
+    @Test
+    fun syncNowFirstSyncKeepsServerAndClearsMark() {
+        val userDir = setupUserDir("local-first".toByteArray())
+        val workDir = tmp.newFolder("work-first")
+        val service = FakeService()
+        service.pushFrom("console", mapOf("savedata/main.sav" to "console-first".toByteArray()))
+        val relay = FakeRelay(service, device = "tablet")
+        val engine = SyncEngine(
+            relay,
+            FileSaveFs(userDir),
+            workDir,
+            conflicts = ConflictRule.NEWEST_WINS
+        )
+        val ui = RecordingPrompter()
+
+        val result = engine.syncNow(title, ui)
+        assertTrue(result.ok)
+        assertEquals("console-first", readLocalSave(userDir))
+        assertNull(service.mark)
+        assertTrue(result.notice!!.contains("Loaded"))
+    }
+
+    @Test
+    fun syncNowFlushesWaitingPushAndClearsCheckpointFailedFlag() {
+        val userDir = setupUserDir("local-v1".toByteArray())
+        val workDir = tmp.newFolder("work-waiting")
+        val service = FakeService()
+        val relay = FakeRelay(service, device = "tablet")
+        val engine = SyncEngine(
+            relay,
+            FileSaveFs(userDir),
+            workDir,
+            conflicts = ConflictRule.NEWEST_WINS
+        )
+        val ui = RecordingPrompter()
+
+        assertTrue(engine.syncNow(title, ui).ok)
+        File(userDir, "${AzaharLayout.saveDir(titleId)}/main.sav").writeText("unsynced-quit")
+        engine.markPushWaiting(title)
+        engine.checkpointFailedFile(title).apply {
+            parentFile?.mkdirs()
+            writeText("$titleId\n")
+        }
+
+        val result = engine.syncNow(title, ui)
+        assertTrue(result.ok)
+        assertFalse(engine.pushWaiting(title))
+        assertFalse(engine.checkpointFailedFile(title).isFile)
+        assertEquals("unsynced-quit", String(service.current!!.files["savedata/main.sav"]!!))
+    }
+
+    @Test
+    fun coordinatorHasActiveSessionClearsAfterGameEnded() {
+        val worker = Executors.newSingleThreadExecutor()
+        try {
+            val userDir = setupUserDir("local-v1".toByteArray())
+            val workDir = tmp.newFolder("work-coord")
+            val service = FakeService()
+            val relay = FakeRelay(service, device = "tablet")
+            val engine = SyncEngine(
+                relay,
+                FileSaveFs(userDir),
+                workDir,
+                conflicts = ConflictRule.NEWEST_WINS
+            )
+            val coordinator = SyncCoordinator(worker = worker)
+            assertFalse(coordinator.hasActiveSession())
+
+            val session = coordinator.open { SessionSetup(title, engine) }
+            assertTrue(coordinator.hasActiveSession())
+            assertTrue(session.beforeBoot())
+            session.gameEnded()
+            coordinator.awaitQuit(2_000L) {}
+            assertFalse(coordinator.hasActiveSession())
+        } finally {
+            worker.shutdownNow()
+        }
     }
 }

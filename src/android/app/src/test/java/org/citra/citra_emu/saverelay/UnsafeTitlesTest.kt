@@ -59,4 +59,18 @@ class UnsafeTitlesTest {
         assertTrue(notice.contains("Test Game"))
         assertTrue(notice.contains(reason))
     }
+
+    @Test
+    fun trimsWhitespaceAndDeduplicatesCaseInsensitiveKeys() {
+        val list = UnsafeTitleList(
+            mapOf(
+                "  000400000000abcd  " to "First reason.",
+                "000400000000ABCD" to "Second reason."
+            )
+        )
+
+        assertEquals(1, list.size)
+        assertTrue(list.isSkipped(" 000400000000abcd "))
+        assertEquals("Second reason.", list.reasonFor("  000400000000AbCd  "))
+    }
 }

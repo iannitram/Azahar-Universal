@@ -20,6 +20,7 @@ import androidx.browser.customtabs.CustomTabsClient
 import androidx.browser.customtabs.CustomTabsIntent
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import org.citra.citra_emu.R
+import org.citra.citra_emu.features.settings.ui.SettingsActivity
 
 /**
  * The Android side of the Save sync screen (#27, #28, #29): runs [SaveSyncAccount]'s steps off the
@@ -30,7 +31,17 @@ import org.citra.citra_emu.R
 object SaveSyncScreen {
     /** The account steps, or null when this build has no save-relay. */
     fun account(context: Context): SaveSyncAccount? =
-        SaveSync.accountRelay(context)?.let { SaveSyncAccount(it) }
+        SaveSync.accountRelay(context)?.let {
+            SaveSyncAccount(it, SaveSync.needsSignInStore(context))
+        }
+
+    /**
+     * Opens the Save sync screen and immediately starts sign-in for the currently configured
+     * service (#36). Uses the same loopback / Nextcloud flow as the Save sync screen.
+     */
+    fun startSignInAgain(activity: Activity) {
+        SettingsActivity.launchSaveSyncSignIn(activity)
+    }
 
     /** The settings screen is in front (true) or not (false): a sign-in waits for this. */
     fun setForeground(active: Boolean) = SaveSync.accountForeground(active)
@@ -86,6 +97,7 @@ object SaveSyncScreen {
         activity: Activity,
         onSubmit: (server: String, user: String, password: String) -> Unit
     ) {
+        if (activity.isFinishing || activity.isDestroyed) return
         val density = activity.resources.displayMetrics.density
         val padH = (24 * density).toInt()
         val padTop = (16 * density).toInt()

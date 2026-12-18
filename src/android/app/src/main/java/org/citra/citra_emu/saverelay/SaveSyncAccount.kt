@@ -11,9 +11,9 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 
-// The sign-in screen's state and steps (#27, #28, #29), plain Kotlin so the JVM tests can run it
-// on a fake. The screen only reads and changes who this tablet is signed in to; it never touches a
-// save (the [AccountRelay] has no save call, so sign-out leaves every save where it is).
+// The sign-in screen's state and steps (#27, #28, #29, #36), plain Kotlin so the JVM tests can
+// run it on a fake. The screen only reads and changes who this tablet is signed in to; it never
+// touches a save (the [AccountRelay] has no save call, so sign-out leaves every save where it is).
 
 /** A service on the Save sync list. [key] is save-relay's name for it. */
 enum class SyncService(val key: String, val title: String, val enabled: Boolean) {
@@ -55,23 +55,57 @@ interface AccountRelay {
     fun setForeground(active: Boolean)
 }
 
-/** Who this tablet is signed in to: the service and the account save-relay keeps for it. */
-data class SignedIn(val service: SyncService, val account: String)
+/**
+ * Who this tablet is signed in to: the service, the account save-relay keeps for it, and whether
+ * the service currently needs a fresh sign-in (#36).
+ */
+data class SignedIn(
+    val service: SyncService,
+    val account: String,
+    val needsSignIn: Boolean = false
+)
 
 /** What the screen shows: who is signed in (null: nobody) and the note of the last step. */
 data class AccountScreen(val signedIn: SignedIn?, val note: String? = null)
 
-class SaveSyncAccount(private val relay: AccountRelay) {
-    /** The state as save-relay has it. Reads local config only. */
-    fun current(): AccountScreen = AccountScreen(readSignedIn())
+class SaveSyncAccount(
+    private val relay: AccountRelay,
+    private val needsSignInStore: NeedsSignInStore = NeedsSignInStore.Memory()
+) {
+    /** The state as save-relay has it, merged with any recorded `needsSignIn` state (#36). */
+    fun current(): AccountScreen {
+        val status = readSignedIn()
+        if (status == null) {
+            needsSignInStore.setNeeded(false)
+            return AccountScreen(null)
+        }
+        val needs = status.needsSignIn || needsSignInStore.isNeeded()
+        return AccountScreen(status.copy(needsSignIn = needs))
+    }
+
+    /**
+     * Whether tapping [service] on the Save sync screen should start sign-in directly (#36):
+     * true when nobody is signed in, or when [service] is the signed-in service (including when
+     * it is in the `needsSignIn` state — no sign-out required first).
+     */
+    fun canStartSignIn(current: SignedIn?, service: SyncService): Boolean =
+        current == null || current.service == service
+
+    /**
+     * Which service the "Sign in again" action should start sign-in for (#36), or null if nobody
+     * is signed in.
+     */
+    fun signInAgainService(current: SignedIn? = current().signedIn): SyncService? =
+        current?.service
 
     /**
      * Signs in to [service] (Dropbox or Google Drive) through the browser. Blocks until the
      * browser comes back or the sign-in stops: call it off the main thread. A cancelled or failed
-     * sign-in leaves the state as it was before and says why.
+     * sign-in leaves the state as it was before and says why. Succeeding clears `needsSignIn`
+     * without requiring sign-out first (#36).
      */
     fun signIn(service: SyncService, openPage: (String) -> Unit): AccountScreen {
-        val before = readSignedIn()
+        val before = current().signedIn
         if (!service.enabled) {
             return AccountScreen(before, Words.notAvailable(service))
         }
@@ -94,16 +128,19 @@ class SaveSyncAccount(private val relay: AccountRelay) {
                 )
             )
         }
-        return AccountScreen(readSignedIn() ?: before)
+        needsSignInStore.setNeeded(false)
+        val after = readSignedIn()?.copy(needsSignIn = false)
+        return AccountScreen(after ?: before?.copy(needsSignIn = false))
     }
 
     /**
      * Signs in to Nextcloud with [server], [user], and an app [password] through save-relay's
      * `setup`. Blocks on the network: call it off the main thread. Invalid inputs or a failed
-     * setup leave the previous state intact with a plain notice.
+     * setup leave the previous state intact with a plain notice. Succeeding clears `needsSignIn`
+     * without requiring sign-out first (#36).
      */
     fun signInNextcloud(server: String, user: String, password: String): AccountScreen {
-        val before = readSignedIn()
+        val before = current().signedIn
         val problem = validateNextcloud(server, user, password)
         if (problem != null) return AccountScreen(before, problem)
         val answer = RelayAnswer.parse(
@@ -120,7 +157,9 @@ class SaveSyncAccount(private val relay: AccountRelay) {
                 )
             )
         }
-        return AccountScreen(readSignedIn() ?: before)
+        needsSignInStore.setNeeded(false)
+        val after = readSignedIn()?.copy(needsSignIn = false)
+        return AccountScreen(after ?: before?.copy(needsSignIn = false))
     }
 
     /** Stops a sign-in that is waiting for the browser. */
@@ -130,9 +169,10 @@ class SaveSyncAccount(private val relay: AccountRelay) {
     fun signOut(): AccountScreen {
         val answer = RelayAnswer.parse(relay.signOut())
         return if (answer.ok) {
+            needsSignInStore.setNeeded(false)
             AccountScreen(null)
         } else {
-            AccountScreen(readSignedIn(), Words.SIGN_OUT_FAILED)
+            AccountScreen(current().signedIn, Words.SIGN_OUT_FAILED)
         }
     }
 
@@ -152,7 +192,9 @@ class SaveSyncAccount(private val relay: AccountRelay) {
             val data = root["data"] as? JsonObject ?: return null
             if (text(data, "configured") != "true") return null
             val service = SyncService.fromKey(text(data, "service")) ?: return null
-            return SignedIn(service, text(data, "account").orEmpty())
+            val needsSignIn = text(data, "needs_sign_in") == "true" ||
+                text(data, "reauth_needed") == "true"
+            return SignedIn(service, text(data, "account").orEmpty(), needsSignIn)
         }
 
         /**

@@ -388,7 +388,8 @@ object SaveSync {
 
     /**
      * Called by the activity when it comes back to the front: counts a resume so a checkpoint
-     * still copying when it happened discards its torn copy (#38). Does nothing without a game.
+     * still copying when it happened discards its torn copy (#38), and queues the write of a mark
+     * a checkpoint could not write (save-relay#676). Does nothing without a game.
      */
     fun foregrounded() = coordinator.foregrounded()
 

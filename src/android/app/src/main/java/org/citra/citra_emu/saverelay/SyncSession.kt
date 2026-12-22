@@ -101,9 +101,12 @@ class SyncCoordinator(
 
     /**
      * The app came back to the front; only counted with a game open so no-session resumes are free.
+     * A mark the last checkpoint could not write is then tried again ([Session.remark]).
      */
     fun foregrounded() {
-        if (current != null) resumes.incrementAndGet()
+        val session = current ?: return
+        resumes.incrementAndGet()
+        session.remark()
     }
 
     // Single owner of unfinished sessions in launch/quit order (oldest first).
@@ -631,6 +634,38 @@ class SyncCoordinator(
         }
 
         /**
+         * The engine and title of the open game (booted, not stopped, still the current session,
+         * sync on), or null. Call with [stateLock] held.
+         */
+        private fun openGame(): SessionSetup? {
+            val e = engine ?: return null
+            val t = title ?: return null
+            val open = booted && !cancelled && !ended.get() && current === this
+            return if (open && isTitleEnabled(t.titleId)) SessionSetup(t, e) else null
+        }
+
+        /**
+         * On the main thread when the app is back in front: queues [SyncEngine.remark] for the
+         * open game and does not wait. [gameEnded] queues the quit push under the same lock, so a
+         * remark queued here runs before it; one whose turn comes after the quit has begun is
+         * dropped, so it never writes a mark the quit cleared (save-relay#676).
+         */
+        internal fun remark() {
+            synchronized(stateLock) {
+                val (t, e) = openGame() ?: return
+                try {
+                    worker.execute {
+                        if (!cancelled && !ended.get() && current === this) {
+                            log("remark: ${e.remark(t)}")
+                        }
+                    }
+                } catch (x: RejectedExecutionException) {
+                    log("could not queue remark: ${x.javaClass.simpleName}")
+                }
+            }
+        }
+
+        /**
          * On the main thread when the app goes to the background (#12): queues a checkpoint on the
          * worker, behind any sync in progress, and waits at most [timeoutMs] for it. Only the
          * open game (booted, not stopped, still the current session) is checkpointed. A push that
@@ -639,19 +674,7 @@ class SyncCoordinator(
          */
         fun checkpoint(timeoutMs: Long) {
             val pending = synchronized(stateLock) {
-                val e = engine
-                val t = title
-                if (
-                    !booted ||
-                    cancelled ||
-                    ended.get() ||
-                    current !== this ||
-                    e == null ||
-                    t == null ||
-                    !isTitleEnabled(t.titleId)
-                ) {
-                    return
-                }
+                val (t, e) = openGame() ?: return
                 val queuedStamp = resumeStamp
                 try {
                     keepAlive.begin()

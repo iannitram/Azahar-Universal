@@ -1109,6 +1109,241 @@ class SyncCoordinatorTest {
         assertTrue(session.done.await(3, TimeUnit.SECONDS))
     }
 
+    /** Opens [titleA] on [relay] and boots it, as the emulation thread does. */
+    private fun bootGameA(
+        coordinator: SyncCoordinator,
+        relay: RelayClient
+    ): SyncCoordinator.Session {
+        prepareLocal(idA, "local".toByteArray())
+        coordinator.attach(FakeHost())
+        val session = coordinator.open {
+            SessionSetup(
+                titleA,
+                SyncEngine(relay, fs, work, resumeStamp = { coordinator.resumeStamp })
+            )
+        }
+        val booted = AtomicBoolean(false)
+        val emu = Thread { booted.set(session.beforeBoot()) }
+        emu.start()
+        emu.join(3000)
+        assertTrue(booted.get())
+        return session
+    }
+
+    /** Waits until everything queued on the worker so far has run. */
+    private fun drainWorker() {
+        worker.submit {}.get(3, TimeUnit.SECONDS)
+    }
+
+    /** A checkpoint that pushes while the mark is gone and cannot be written back. */
+    private fun checkpointWithoutAMark(
+        coordinator: SyncCoordinator,
+        service: FakeService,
+        relay: FakeRelay
+    ) {
+        service.mark = null
+        relay.failMarkWrite = true
+        File(user, "${AzaharLayout.saveDir(idA)}/main").writeBytes("played".toByteArray())
+        coordinator.checkpointCurrent(timeoutMs = 2000)
+        assertEquals(null, service.mark)
+        assertTrue(relay.markWaiting)
+        relay.failMarkWrite = false
+        relay.calls.clear()
+    }
+
+    @Test
+    fun aResumePutsBackTheMarkAFailedCheckpointWriteLeftOff() {
+        val service = FakeService()
+        val relay = FakeRelay(service)
+        val coordinator = SyncCoordinator(worker, quitWaitMs = 2000, recreateWaitMs = 500)
+        val session = bootGameA(coordinator, relay)
+        checkpointWithoutAMark(coordinator, service, relay)
+
+        coordinator.foregrounded()
+        drainWorker()
+
+        assertEquals("tablet", service.mark)
+        assertEquals(listOf("remark"), relay.calls)
+        assertEquals(listOf("kept"), relay.remarks)
+        // The remark is part of the one resume, not a second one (#38).
+        assertEquals(1L, coordinator.resumeStamp)
+        session.gameEnded()
+        assertTrue(session.done.await(3, TimeUnit.SECONDS))
+        assertEquals(null, service.mark)
+    }
+
+    @Test
+    fun aResumeWithNoWaitingMarkSendsNothing() {
+        val service = FakeService()
+        val relay = FakeRelay(service)
+        val coordinator = SyncCoordinator(worker, quitWaitMs = 2000, recreateWaitMs = 500)
+        val session = bootGameA(coordinator, relay)
+        relay.calls.clear()
+
+        coordinator.foregrounded()
+        drainWorker()
+
+        assertEquals(listOf("nothing_to_do"), relay.remarks)
+        assertTrue(relay.calls.isEmpty())
+        assertEquals("tablet", service.mark)
+        session.gameEnded()
+        assertTrue(session.done.await(3, TimeUnit.SECONDS))
+    }
+
+    @Test
+    fun aRemarkNeverRunsOnTheThreadThatResumed() {
+        val remarkThread = AtomicReference<Thread>()
+        val release = CountDownLatch(1)
+        val inner = FakeRelay(FakeService())
+        val relay = object : RelayClient by inner {
+            override fun remark(game: String): String {
+                remarkThread.set(Thread.currentThread())
+                release.await(5, TimeUnit.SECONDS)
+                return inner.remark(game)
+            }
+        }
+        val coordinator = SyncCoordinator(worker, quitWaitMs = 2000, recreateWaitMs = 500)
+        val session = bootGameA(coordinator, relay)
+
+        // Returns while the remark is still held.
+        coordinator.foregrounded()
+        assertEquals(1L, release.count)
+        release.countDown()
+        drainWorker()
+
+        assertTrue(remarkThread.get() != null && remarkThread.get() !== Thread.currentThread())
+        session.gameEnded()
+        assertTrue(session.done.await(3, TimeUnit.SECONDS))
+    }
+
+    @Test
+    fun aRemarkQueuedBeforeAQuitLeavesNoMark() {
+        val service = FakeService()
+        val relay = FakeRelay(service)
+        val coordinator = SyncCoordinator(worker, quitWaitMs = 2000, recreateWaitMs = 500)
+        val session = bootGameA(coordinator, relay)
+        checkpointWithoutAMark(coordinator, service, relay)
+
+        val blocker = CountDownLatch(1)
+        worker.submit { blocker.await(5, TimeUnit.SECONDS) }
+        coordinator.foregrounded()
+        session.gameEnded()
+        blocker.countDown()
+
+        assertTrue(session.done.await(3, TimeUnit.SECONDS))
+        drainWorker()
+        assertEquals(null, service.mark)
+        // The quit had begun when the remark's turn came, so it was dropped.
+        assertTrue(relay.remarks.isEmpty())
+    }
+
+    @Test
+    fun aQuitDuringARemarkStillClearsTheMarkItWrote() {
+        val service = FakeService()
+        val inner = FakeRelay(service)
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val relay = object : RelayClient by inner {
+            override fun remark(game: String): String {
+                started.countDown()
+                release.await(5, TimeUnit.SECONDS)
+                return inner.remark(game)
+            }
+        }
+        val coordinator = SyncCoordinator(worker, quitWaitMs = 2000, recreateWaitMs = 500)
+        val session = bootGameA(coordinator, relay)
+        checkpointWithoutAMark(coordinator, service, inner)
+
+        coordinator.foregrounded()
+        assertTrue(started.await(3, TimeUnit.SECONDS))
+        session.gameEnded()
+        release.countDown()
+
+        assertTrue(session.done.await(3, TimeUnit.SECONDS))
+        assertEquals(listOf("kept"), inner.remarks)
+        assertEquals(null, service.mark)
+    }
+
+    @Test
+    fun aResumeSendsNoRemarkWithoutAnOpenSyncedGame() {
+        val service = FakeService()
+        val relay = FakeRelay(service)
+        var enabled = true
+        val coordinator = SyncCoordinator(
+            worker,
+            quitWaitMs = 2000,
+            recreateWaitMs = 500,
+            isTitleEnabled = { enabled }
+        )
+        coordinator.foregrounded()
+        val session = bootGameA(coordinator, relay)
+
+        enabled = false
+        coordinator.foregrounded()
+        drainWorker()
+        enabled = true
+        session.cancel()
+        coordinator.foregrounded()
+        drainWorker()
+        session.gameEnded()
+        assertTrue(session.done.await(3, TimeUnit.SECONDS))
+        coordinator.foregrounded()
+        drainWorker()
+
+        assertTrue(relay.remarks.isEmpty())
+    }
+
+    @Test
+    fun aStalledCheckpointHoldsNeitherTheStopNorTheQuitPastTheirBounds() {
+        val service = FakeService()
+        val inner = FakeRelay(service)
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val relay = object : RelayClient by inner {
+            override fun checkpoint(
+                manifestJson: String,
+                savesDir: String,
+                resolve: String?
+            ): String {
+                started.countDown()
+                release.await(30, TimeUnit.SECONDS)
+                return inner.checkpoint(manifestJson, savesDir, resolve)
+            }
+        }
+        val coordinator = SyncCoordinator(worker, quitWaitMs = 300, recreateWaitMs = 500)
+        val session = bootGameA(coordinator, relay)
+        val onService = service.current
+        val save = File(user, "${AzaharLayout.saveDir(idA)}/main")
+        save.writeBytes("played".toByteArray())
+
+        // Its own thread, so that a wait with no bound fails the test instead of hanging it.
+        val stopped = CountDownLatch(1)
+        Thread {
+            coordinator.checkpointCurrent(timeoutMs = 300)
+            stopped.countDown()
+        }.start()
+        assertTrue(started.await(3, TimeUnit.SECONDS))
+        assertTrue(stopped.await(3, TimeUnit.SECONDS))
+        assertArrayEquals("played".toByteArray(), save.readBytes())
+        assertEquals("tablet", service.mark)
+        assertTrue(service.current === onService)
+
+        val quitReturned = CountDownLatch(1)
+        Thread {
+            session.gameEnded()
+            coordinator.awaitQuit(300)
+            quitReturned.countDown()
+        }.start()
+        assertTrue(quitReturned.await(3, TimeUnit.SECONDS))
+        // The quit push is still queued behind the stalled checkpoint.
+        assertEquals(1L, session.done.count)
+        assertEquals("tablet", service.mark)
+
+        release.countDown()
+        assertTrue(session.done.await(5, TimeUnit.SECONDS))
+        assertEquals(null, service.mark)
+    }
+
     @Test
     fun aQuitPushSlowerThanTheWaitStillReachesTheServerAndKeepsTheProcessBusy() {
         val service = FakeService()

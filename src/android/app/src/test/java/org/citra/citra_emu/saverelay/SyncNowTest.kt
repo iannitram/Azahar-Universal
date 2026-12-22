@@ -223,6 +223,8 @@ class SyncNowTest {
             override fun status(manifestJson: String, savesDir: String) =
                 inner.status(manifestJson, savesDir)
 
+            override fun remark(game: String) = inner.remark(game)
+
             override fun history(game: String) = inner.history(game)
 
             override fun restore(manifestJson: String, savesDir: String, entry: String) =

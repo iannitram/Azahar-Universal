@@ -86,7 +86,9 @@ data class SyncNowResult(
  *   ([pushWaitingFile]), then the pull, which writes this device's open-elsewhere mark;
  * - [quit], after the game has stopped: the push that clears the mark, flagged as waiting until
  *   it succeeds, so the next [launch] pushes first;
- * - [checkpoint], when the app goes to the background: a push that keeps the mark (#12).
+ * - [checkpoint], when the app goes to the background: a push that keeps the mark (#12);
+ * - [remark], when the app is back in front: the mark a checkpoint could not write is written
+ *   (save-relay#676).
  *
  * A title's first sync on this device (no sync history in save-relay for it) prefers the
  * service's copy and keeps this device's as a backup (PM ruling on #6, 2026-12-05). Later
@@ -538,6 +540,22 @@ class SyncEngine(
             failed.writeText("${title.titleId}\n")
         }
         return result
+    }
+
+    /**
+     * When the app is back in front with the game open: writes back this device's open-elsewhere
+     * mark if a checkpoint could not (save-relay#676). Answers `nothing_to_do`, `kept`,
+     * `elsewhere`, `moved_on` or an error code, after which the mark stays waiting for the next
+     * try. It never throws and tells the person nothing.
+     */
+    fun remark(title: SyncTitle): String {
+        val answer = try {
+            RelayAnswer.parse(relay.remark(AzaharLayout.relayGame(title.titleId)))
+        } catch (e: Exception) {
+            log("remark failed: ${e.javaClass.simpleName}")
+            return "io"
+        }
+        return if (answer.ok) answer.outcome ?: "unreadable" else answer.errorCode ?: "error"
     }
 
     private fun push(

@@ -16,6 +16,7 @@ env:
   CORE_ARGS: -DENABLE_LIBRETRO=ON
 
 permissions:
+  pull-requests: write
   id-token: write
   contents: read
   attestations: write
@@ -79,6 +80,11 @@ jobs:
           subject-path: |
             ./*.zip
           sbom-path: libretro-android.spdx.json
+      - name: Post CI failure summary comment
+        if: failure() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        uses: ./.github/actions/ci-failure-comment
+        with:
+          job-label: libretro-android
 
   libretro-linux:
     runs-on: ubuntu-22.04
@@ -125,6 +131,11 @@ jobs:
           subject-path: |
             ./*.zip
           sbom-path: libretro-linux.spdx.json
+      - name: Post CI failure summary comment
+        if: failure() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        uses: ./.github/actions/ci-failure-comment
+        with:
+          job-label: libretro-linux
 
   libretro-windows:
     runs-on: ubuntu-latest
@@ -175,6 +186,11 @@ jobs:
           subject-path: |
             ./*.zip
           sbom-path: libretro-windows.spdx.json
+      - name: Post CI failure summary comment
+        if: failure() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        uses: ./.github/actions/ci-failure-comment
+        with:
+          job-label: libretro-windows
   libretro-macos:
     if: ${{ github.event_name == 'workflow_dispatch' }} # fork: no macOS CI (owner ruling 2026-12-15, #48); run by hand
     runs-on: macos-26
@@ -223,6 +239,11 @@ jobs:
           subject-path: |
             ./*.zip
           sbom-path: libretro-macos-${{ matrix.target }}.spdx.json
+      - name: Post CI failure summary comment
+        if: failure() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        uses: ./.github/actions/ci-failure-comment
+        with:
+          job-label: libretro-macos (${{ matrix.target }})
 
   libretro-ios:
     if: ${{ github.event_name == 'workflow_dispatch' }} # fork: no macOS CI (owner ruling 2026-12-15, #48); run by hand
@@ -266,6 +287,11 @@ jobs:
           subject-path: |
             ./*.zip
           sbom-path: libretro-ios.spdx.json
+      - name: Post CI failure summary comment
+        if: failure() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        uses: ./.github/actions/ci-failure-comment
+        with:
+          job-label: libretro-ios
 
   libretro-tvos:
     if: ${{ github.event_name == 'workflow_dispatch' }} # fork: no macOS CI (owner ruling 2026-12-15, #48); run by hand
@@ -309,3 +335,8 @@ jobs:
           subject-path: |
             ./*.zip
           sbom-path: libretro-tvos.spdx.json
+      - name: Post CI failure summary comment
+        if: failure() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        uses: ./.github/actions/ci-failure-comment
+        with:
+          job-label: libretro-tvos

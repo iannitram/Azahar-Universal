@@ -58,10 +58,10 @@ All items below are on `master` unless noted otherwise.
 - `src/android/app/build.gradle.kts`: the two `applicationId` lines, `defaultConfig` (`io.github.iannitram.azahar_universal`) and the `googlePlay` flavour (`io.github.iannitram.azahar_universal.googleplay`), with their comments.
 - `src/android/app/src/main/res/values/strings.xml`: `app_name` (`Azahar Universal`) and its comment. Upstream's other strings, translations included, are upstream's. Fork UI strings live in fork-only `res/values/save_relay_strings.xml` and `res/values/save_relay_library_strings.xml`.
 
-**CI (#8, #43, #48)**:
-- `.github/workflows/android-fork.yml`: the fork's own Android build. Fork-only file; upstream never touches it.
+**CI (#8, #43, #48, #83)**:
+- `.github/workflows/android-fork.yml`, `.github/actions/ci-failure-comment/action.yml` and `.github/scripts/run-logged.sh`: the fork's own Android build and sticky PR failure summary comment action/wrapper. Fork-only files; upstream never touches them.
 - `.github/workflows/stale.yml`: the guard line `if: ${{ github.repository == 'azahar-emu/azahar' }}` on the `stale-issues` job. The rest of the file is upstream's.
-- `.github/workflows/build.yml` and `libretro.yml`: a one-line `if: ${{ github.event_name == 'workflow_dispatch' }}` under each of the jobs `macos` (build.yml) and `libretro-macos`, `libretro-ios`, `libretro-tvos` (libretro.yml), plus `workflow_dispatch:` in build.yml's `on:` block (#48, owner ruling 2026-12-15). Disabled upstream jobs: those four. When upstream edits these jobs, keep upstream's body and our `if:` line.
+- `.github/workflows/build.yml`, `libretro.yml`, `format.yml` and `license-header.yml`: a one-line `if: ${{ github.event_name == 'workflow_dispatch' }}` under each of the jobs `macos` (build.yml) and `libretro-macos`, `libretro-ios`, `libretro-tvos` (libretro.yml), `workflow_dispatch:` in build.yml's `on:` block (#48, owner ruling 2026-12-15), plus `pull-requests: write` and the `Post CI failure summary comment` step (`run-logged.sh` wrapper in `format.yml` and `license-header.yml`, #83). Disabled upstream jobs: those four. When upstream edits these jobs, keep upstream's body and our `if:` and failure-comment lines.
 
 **save-relay wiring (#2, #16, #30)**:
 - `src/android/app/save-relay.properties` (the pin) and `docs/save-relay.md`. Fork-only files.
@@ -91,7 +91,7 @@ Keep this list current: a PR that adds a fork-owned hunk to an upstream file add
 
 ## Upstream's own workflows
 
-Upstream's workflows in `.github/workflows/` (`build.yml`, `format.yml`, `libretro.yml`, `license-header.yml`, `transifex.yml`, the `first_time_contributor_*` files, `stale.yml` and `ci-merge.js`) stay as upstream has them. Never edit or delete them to make the fork's CI pass; the only fork change to any of them is the `stale.yml` guard line above and the `#48` macOS/iOS/tvOS `workflow_dispatch` guards. The fork's checks live in `android-fork.yml`.
+Upstream's workflows in `.github/workflows/` (`build.yml`, `format.yml`, `libretro.yml`, `license-header.yml`, `transifex.yml`, the `first_time_contributor_*` files, `stale.yml` and `ci-merge.js`) stay as upstream has them. Never edit or delete them to make the fork's CI pass; the only fork changes to any of them are the `stale.yml` guard line above, the `#48` macOS/iOS/tvOS `workflow_dispatch` guards, and the `#83` sticky PR failure summary comment steps. The fork's checks live in `android-fork.yml`.
 
 ## What to test in a sync PR
 

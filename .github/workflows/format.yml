@@ -10,6 +10,10 @@ concurrency:
   group: ${{ github.workflow }}-${{ (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/master')) && github.ref || github.run_id }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+  pull-requests: write
+
 jobs:
   clang-format:
     runs-on: ubuntu-latest
@@ -23,7 +27,12 @@ jobs:
       - name: Build
         env:
           COMMIT_RANGE: ${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}
-        run: ./.ci/clang-format.sh
+        run: bash .github/scripts/run-logged.sh "./.ci/clang-format.sh" ./.ci/clang-format.sh
+      - name: Post CI failure summary comment
+        if: failure() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        uses: ./.github/actions/ci-failure-comment
+        with:
+          job-label: clang-format
 
   ktlint:
     runs-on: ubuntu-latest
@@ -35,4 +44,9 @@ jobs:
         with:
           fetch-depth: 0
       - name: Build
-        run: ./tools/check-kotlin-formatting.sh
+        run: bash .github/scripts/run-logged.sh "./tools/check-kotlin-formatting.sh" ./tools/check-kotlin-formatting.sh
+      - name: Post CI failure summary comment
+        if: failure() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        uses: ./.github/actions/ci-failure-comment
+        with:
+          job-label: ktlint

@@ -1294,6 +1294,93 @@ class SyncCoordinatorTest {
     }
 
     @Test
+    fun aResumeBeforeTheGameHasBootedSendsNoRemark() {
+        val service = FakeService()
+        val inner = FakeRelay(service)
+        val pullStarted = CountDownLatch(1)
+        val releasePull = CountDownLatch(1)
+        val relay = object : RelayClient by inner {
+            override fun pull(manifestJson: String, savesDir: String, resolve: String?): String {
+                pullStarted.countDown()
+                releasePull.await(5, TimeUnit.SECONDS)
+                return inner.pull(manifestJson, savesDir, resolve)
+            }
+        }
+        prepareLocal(idA, "local".toByteArray())
+        val launchDone = CountDownLatch(1)
+        val coordinator = SyncCoordinator(
+            worker,
+            quitWaitMs = 2000,
+            recreateWaitMs = 5000,
+            log = { if (it.startsWith("launch: ")) launchDone.countDown() }
+        )
+        val host1 = FakeHost()
+        coordinator.attach(host1)
+        val session = coordinator.open { SessionSetup(titleA, SyncEngine(relay, fs, work)) }
+        val booted = AtomicBoolean(false)
+        val emu = Thread { booted.set(session.beforeBoot()) }
+        emu.start()
+        assertTrue(pullStarted.await(3, TimeUnit.SECONDS))
+
+        // A resume while the launch sync is still running.
+        coordinator.foregrounded()
+        // The screen turns: the launch sync ends, but the game waits for the new screen to boot.
+        host1.isChangingConfigurations = true
+        coordinator.detach(host1)
+        releasePull.countDown()
+        assertTrue(launchDone.await(3, TimeUnit.SECONDS))
+        // A resume after the launch sync and before the boot.
+        coordinator.foregrounded()
+        drainWorker()
+        assertTrue(inner.remarks.isEmpty())
+
+        coordinator.attach(FakeHost())
+        emu.join(3000)
+        assertTrue(booted.get())
+        drainWorker()
+        assertTrue(inner.remarks.isEmpty())
+        // Once booted, a resume does send it.
+        coordinator.foregrounded()
+        drainWorker()
+        assertEquals(listOf("nothing_to_do"), inner.remarks)
+        session.gameEnded()
+        assertTrue(session.done.await(3, TimeUnit.SECONDS))
+    }
+
+    @Test
+    fun aResumeSendsNoRemarkForASessionWhoseQuitPushesNothing() {
+        val service = FakeService()
+        // A mark left waiting by an earlier session that was killed.
+        val relay = FakeRelay(service).apply { markWaiting = true }
+        val unreadableFs = object : SaveFs by fs {
+            override fun exists(path: String): Boolean = throw IllegalStateException("unreadable")
+        }
+        prepareLocal(idA, "local".toByteArray())
+        val coordinator = SyncCoordinator(worker, quitWaitMs = 2000, recreateWaitMs = 500)
+        coordinator.attach(FakeHost())
+        val session = coordinator.open {
+            SessionSetup(titleA, SyncEngine(relay, unreadableFs, work))
+        }
+        val booted = AtomicBoolean(false)
+        val emu = Thread { booted.set(session.beforeBoot()) }
+        emu.start()
+        emu.join(3000)
+        assertTrue(booted.get())
+        assertTrue(session.launchSkipsPush)
+
+        coordinator.foregrounded()
+        drainWorker()
+        session.gameEnded()
+        assertTrue(session.done.await(3, TimeUnit.SECONDS))
+
+        // No mark is written that no quit push would clear; the flag waits for a synced session.
+        assertTrue(relay.remarks.isEmpty())
+        assertTrue(relay.calls.isEmpty())
+        assertEquals(null, service.mark)
+        assertTrue(relay.markWaiting)
+    }
+
+    @Test
     fun aStalledCheckpointHoldsNeitherTheStopNorTheQuitPastTheirBounds() {
         val service = FakeService()
         val inner = FakeRelay(service)

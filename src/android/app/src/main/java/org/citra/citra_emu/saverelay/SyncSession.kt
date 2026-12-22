@@ -648,10 +648,13 @@ class SyncCoordinator(
          * On the main thread when the app is back in front: queues [SyncEngine.remark] for the
          * open game and does not wait. [gameEnded] queues the quit push under the same lock, so a
          * remark queued here runs before it; one whose turn comes after the quit has begun is
-         * dropped, so it never writes a mark the quit cleared (save-relay#676).
+         * dropped, so it never writes a mark the quit cleared (save-relay#676). A session whose
+         * quit pushes nothing sends none: a mark written for it would stay after the game closed.
          */
         internal fun remark() {
             synchronized(stateLock) {
+                // `launch` is final once `booted` is set, which openGame() requires.
+                if (launch?.pushAtQuit != true) return
                 val (t, e) = openGame() ?: return
                 try {
                     worker.execute {

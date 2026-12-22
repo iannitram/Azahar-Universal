@@ -57,6 +57,22 @@ class FakeRelay(val service: FakeService, val device: String = "tablet") : Relay
     /** When set, the next pull throws after writing this many files (a kill mid-download). */
     var cutPullAfter: Int? = null
 
+    /**
+     * When set, a checkpoint that finds no mark cannot write one back: the push succeeds and the
+     * mark is left waiting for [remark], as save-relay's `mark_waiting` flag does.
+     */
+    var failMarkWrite = false
+
+    /** save-relay's flag for a mark that a checkpoint could not write back. */
+    @Volatile
+    var markWaiting = false
+
+    /**
+     * Every [remark] call's answer, in order. [calls] holds `remark` only when a mark was waiting:
+     * without one the real call touches no service.
+     */
+    val remarks = java.util.concurrent.CopyOnWriteArrayList<String>()
+
     /** When set, every call answers this error code. */
     var failWith: String? = null
 
@@ -132,6 +148,36 @@ class FakeRelay(val service: FakeService, val device: String = "tablet") : Relay
         }
         return """{"ok":true,"command":"status","data":""" +
             """{"reachable":${service.reachable},"server":$server}}"""
+    }
+
+    override fun remark(game: String): String {
+        require(game.startsWith("3ds-"))
+        if (!markWaiting) return remarked("nothing_to_do")
+        calls += "remark"
+        val failure = failWith ?: "unreachable".takeIf { !service.reachable || failMarkWrite }
+        if (failure != null) {
+            remarks += failure
+            return error("remark", failure)
+        }
+        val outcome = when {
+            service.mark == device -> "kept"
+
+            service.mark != null -> "elsewhere"
+
+            (service.current?.number ?: 0) > (last?.first ?: 0) -> "moved_on"
+
+            else -> {
+                service.mark = device
+                "kept"
+            }
+        }
+        markWaiting = false
+        return remarked(outcome)
+    }
+
+    private fun remarked(outcome: String): String {
+        remarks += outcome
+        return """{"ok":true,"command":"remark","data":{"outcome":"$outcome"}}"""
     }
 
     private fun scan(dir: File): Map<String, ByteArray> = dir.walkTopDown()
@@ -242,9 +288,15 @@ class FakeRelay(val service: FakeService, val device: String = "tablet") : Relay
         if (launch) {
             service.mark = device
         } else if (keepMark) {
-            if (service.mark == null) service.mark = device
-        } else if (service.mark == device) {
-            service.mark = null
+            if (service.mark == null && failMarkWrite) {
+                markWaiting = true
+            } else {
+                if (service.mark == null) service.mark = device
+                markWaiting = false
+            }
+        } else {
+            if (service.mark == device) service.mark = null
+            markWaiting = false
         }
         val action = when (decision) {
             "pull" -> "pulled"

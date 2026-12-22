@@ -99,6 +99,44 @@ class SyncEngineTest {
     }
 
     @Test
+    fun remarkAnswersWhatSaveRelayDidWithAWaitingMark() {
+        assertEquals("nothing_to_do", engine.remark(title))
+
+        relay.markWaiting = true
+        assertEquals("kept", engine.remark(title))
+        assertEquals("tablet", service.mark)
+
+        relay.markWaiting = true
+        service.mark = "console"
+        assertEquals("elsewhere", engine.remark(title))
+        assertEquals("console", service.mark)
+
+        relay.markWaiting = true
+        service.mark = null
+        consoleHasPushed()
+        assertEquals("moved_on", engine.remark(title))
+        assertNull(service.mark)
+        assertFalse(relay.markWaiting)
+    }
+
+    @Test
+    fun aFailedRemarkKeepsTheMarkWaitingAndNeverThrows() {
+        relay.markWaiting = true
+        service.reachable = false
+        assertEquals("unreachable", engine.remark(title))
+        assertTrue(relay.markWaiting)
+
+        val throwing = object : RelayClient by relay {
+            override fun remark(game: String): String = throw IllegalStateException("fake")
+        }
+        assertEquals("io", SyncEngine(throwing, fs, work).remark(title))
+
+        service.reachable = true
+        assertEquals("kept", engine.remark(title))
+        assertEquals("tablet", service.mark)
+    }
+
+    @Test
     fun withoutSignInTheHooksDoNothing() {
         bootedOnce()
         relay.failWith = "not_set_up"

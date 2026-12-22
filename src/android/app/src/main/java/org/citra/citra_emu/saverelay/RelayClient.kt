@@ -31,6 +31,12 @@ interface RelayClient {
     fun checkpoint(manifestJson: String, savesDir: String, resolve: String?): String
     fun status(manifestJson: String, savesDir: String): String
 
+    /**
+     * save-relay's `remark`: writes back the open-elsewhere mark of the relay game [game] when a
+     * checkpoint could not. With no mark waiting it touches no service.
+     */
+    fun remark(game: String): String
+
     /** save-relay's `history` for the relay game [game]: its entries, newest first (#6). */
     fun history(game: String): String
 
@@ -60,6 +66,8 @@ data class RelayAnswer(
     val heldDevice: String? = null,
     val heldSince: String? = null,
     val mirrorPending: Boolean = false,
+    /** What `remark` did with a waiting mark: its `data.outcome`. */
+    val outcome: String? = null,
     val errorCode: String? = null,
     val errorClass: String? = null,
     val errorMessage: String? = null
@@ -106,7 +114,8 @@ data class RelayAnswer(
                 backup = data.text("backup"),
                 heldDevice = held?.text("device"),
                 heldSince = held?.text("since"),
-                mirrorPending = mirror?.bool("pending") == true
+                mirrorPending = mirror?.bool("pending") == true,
+                outcome = data.text("outcome")
             )
         }
 

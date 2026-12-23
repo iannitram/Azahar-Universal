@@ -5,7 +5,6 @@
 
 package org.citra.citra_emu.saverelay
 
-import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
@@ -18,39 +17,26 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 
-/** Which copy a conflict keeps: [ASK] asks the person, [NEWEST_WINS] keeps the newer copy (#6). */
-enum class ConflictRule { ASK, NEWEST_WINS }
-
 /**
- * The newest-wins rule of #6. save-relay reports both sides' times (RFC 3339) on a conflict and
- * keeps the copy that loses as a history entry: `keep-server` backs up this device's save,
- * `keep-local` the service's. This only picks the resolve. A tie, or a time that does not parse,
- * keeps the service's copy, as save-relay's own tie rule does (`docs/3ds.md`).
+ * The conflict rule of #6 is save-relay's (`resolveConflict`, save-relay#673): the newer copy
+ * wins, the service's copy on a tie and on a title's first sync, and save-relay keeps the copy
+ * that loses as a history entry. This app has no rule of its own; it only reads the answer.
  */
 object Conflict {
-    fun resolve(server: RelaySide?, local: RelaySide?): String {
-        val serverTime = instant(server?.time)
-        val localTime = instant(local?.time)
-        return if (serverTime != null && localTime != null && localTime.isAfter(serverTime)) {
-            SyncEngine.KEEP_LOCAL
-        } else {
-            SyncEngine.KEEP_SERVER
-        }
-    }
-
-    /** True when both sides have the same instant or either timestamp is missing/unparseable. */
-    fun isTieOrUnparseable(server: RelaySide?, local: RelaySide?): Boolean {
-        val serverTime = instant(server?.time)
-        val localTime = instant(local?.time)
-        return serverTime == null || localTime == null || serverTime == localTime
-    }
-
-    private fun instant(text: String?): Instant? = text?.let {
-        try {
-            OffsetDateTime.parse(it.trim()).toInstant()
-        } catch (e: DateTimeParseException) {
+    /**
+     * The resolve in [line], a `resolveConflict` answer: [SyncEngine.KEEP_SERVER] or
+     * [SyncEngine.KEEP_LOCAL]. Null, which means ask the player, when the rule says so and when
+     * the answer is an error or cannot be read.
+     */
+    fun choice(line: String): String? {
+        val root = try {
+            Json.parseToJsonElement(line) as? JsonObject
+        } catch (e: Exception) {
             null
-        }
+        } ?: return null
+        if ((root["ok"] as? JsonPrimitive)?.booleanOrNull != true) return null
+        val data = (root["data"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+        return data?.takeIf { it == SyncEngine.KEEP_SERVER || it == SyncEngine.KEEP_LOCAL }
     }
 }
 

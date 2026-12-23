@@ -111,7 +111,7 @@ class TitleSyncPrefsTest {
             pushFrom("console", mapOf("savedata/main" to "server-v1".toByteArray()))
         }
         val relay = FakeRelay(service)
-        val engine = SyncEngine(relay, fs, work, conflicts = ConflictRule.NEWEST_WINS)
+        val engine = SyncEngine(relay, fs, work)
         val prefs = TitleSyncPrefs(InMemorySyncPreferenceStore()).apply {
             setSyncEnabled(titleIdA, false)
         }
@@ -173,7 +173,7 @@ class TitleSyncPrefsTest {
         prepareLocal(idA, "v1".toByteArray())
         val service = FakeService()
         val relay = FakeRelay(service)
-        val engine = SyncEngine(relay, fs, work, conflicts = ConflictRule.NEWEST_WINS)
+        val engine = SyncEngine(relay, fs, work)
         val prefs = TitleSyncPrefs(InMemorySyncPreferenceStore())
         val host = RecordingHost()
         val coordinator = SyncCoordinator(
@@ -225,7 +225,7 @@ class TitleSyncPrefsTest {
         val relay = FakeRelay(service).apply {
             failWith = "reauth_needed"
         }
-        val engine = SyncEngine(relay, fs, work, conflicts = ConflictRule.NEWEST_WINS)
+        val engine = SyncEngine(relay, fs, work)
         val needsStore = PreferenceNeedsSignInStore(InMemorySyncPreferenceStore())
         val host = RecordingHost()
         val coordinator = SyncCoordinator(

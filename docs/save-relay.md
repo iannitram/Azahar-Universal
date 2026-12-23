@@ -14,6 +14,12 @@ The sync hooks (#4, `saverelay/SaveSync.kt`) and Game Library (`saverelay/GameLi
 
 Two allowances for save-relay's own code: ktlint skips `org/saverelay/` (its style is save-relay's), and in local mode `save_relay_jni.c` is compiled with `-Wno-error=incompatible-pointer-types`, because it passes `(void **)&env` to `AttachCurrentThread`, whose C prototype in the NDK takes `JNIEnv **` (harmless; to be fixed in save-relay).
 
+## Conflicts
+
+When a pull reports that both this device and the service changed, at a game's start or on "Sync now", the app passes the report's `data` to save-relay's `resolveConflict` and sends the answer back as the resolve. The rule is save-relay's (`docs/3ds.md`, "Conflicts", there): the newer copy wins, the service's copy on a tie and on a game's first sync, and the other copy stays in the backups. The app has no rule of its own. The player is told which copy was kept.
+
+When the answer is null, or cannot be read, the player is asked at a game's start. "Sync now" has no dialog for the question: it changes nothing and says to start the game. A push (quit or background) never settles a conflict; both copies stay as they are until the next sync.
+
 ## The background checkpoint and the mark
 
 When the app goes to the background with a game open (`onStop`), `SyncCoordinator.checkpointCurrent` queues save-relay's `checkpoint` on the sync worker: a push that keeps the open-elsewhere mark. The main thread waits at most 3 seconds for it. A checkpoint that takes longer is not stopped: it runs on, `WorkKeepAlive` keeps the process busy, and a quit push queues behind it, with the quit's own 3 second wait. The bound is that wait, not `pushBounded`, which is a full push and would clear the mark.
@@ -41,7 +47,7 @@ echo "saveRelayDir=/absolute/path/to/save-relay" >> local.properties   # or pass
 ./gradlew assembleVanillaDebug
 ```
 
-A relative `saveRelayDir` is taken from `src/android`. Use `main` (or the post-`v1.0.0-rc.4` `SAVE_RELAY_REF` tracked in `.github/workflows/android-fork.yml` / issue `#72`): `v1.0.0-rc.4` predates the two-cloud mirror (`#732`) and 3DS Game Library (`#733`) bindings, so checking out `v1.0.0-rc.4` directly will fail to compile `SaveRelayAccount` and `SaveRelayGameLibrary`. The version Gradle reports comes from the checkout's `Cargo.toml`.
+A relative `saveRelayDir` is taken from `src/android`. Use `main` (or the post-`v1.0.0-rc.4` `SAVE_RELAY_REF` tracked in `.github/workflows/android-fork.yml` / issue `#72`): `v1.0.0-rc.4` predates the two-cloud mirror (`#732`), 3DS Game Library (`#733`) and conflict rule (`#673`) bindings, so checking out `v1.0.0-rc.4` directly will fail to compile `SaveRelayLink`, `SaveRelayAccount` and `SaveRelayGameLibrary`. The version Gradle reports comes from the checkout's `Cargo.toml`.
 
 The smoke test (`src/android/app/src/androidTest/saveRelay/`, compiled only when save-relay is linked, in either mode) loads the library on a connected arm64 device, initialises the wrapper with an offline host and checks its version and licence files:
 

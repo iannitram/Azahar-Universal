@@ -11,6 +11,8 @@ package org.citra.citra_emu.saverelay
 
 import java.io.File
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
@@ -149,6 +151,48 @@ class FakeRelay(val service: FakeService, val device: String = "tablet") : Relay
         return """{"ok":true,"command":"status","data":""" +
             """{"reachable":${service.reachable},"server":$server}}"""
     }
+
+    /** Every report passed to [resolveConflict], in order; not in [calls]: it is no service call. */
+    val reports = mutableListOf<String?>()
+
+    /** When set, [resolveConflict] answers this line instead of applying the rule. */
+    var ruleAnswer: String? = null
+
+    /** save-relay's shared conflict rule (`src/threeds/tie.rs`), as `resolveConflict` answers. */
+    override fun resolveConflict(reportJson: String?): String {
+        reports += reportJson
+        ruleAnswer?.let { return it }
+        val report = Json.parseToJsonElement(reportJson!!).jsonObject
+        fun side(key: String) = report[key] as? JsonObject
+        fun time(o: JsonObject) = try {
+            java.time.OffsetDateTime.parse(o["time"]!!.jsonPrimitive.content).toInstant()
+        } catch (e: java.time.format.DateTimeParseException) {
+            null
+        }
+        val local = side("local")
+        val server = side("server")
+        val choice = when {
+            report["action"]?.jsonPrimitive?.content != "conflict" -> null
+
+            local == null || server == null -> null
+
+            local["revision"].let { it == null || it is JsonNull } -> SyncEngine.KEEP_SERVER
+
+            else -> {
+                val l = time(local)
+                val s = time(server)
+                when {
+                    l == null || s == null -> null
+                    l.isAfter(s) -> SyncEngine.KEEP_LOCAL
+                    else -> SyncEngine.KEEP_SERVER
+                }
+            }
+        }
+        return ruled(choice)
+    }
+
+    fun ruled(choice: String?): String = """{"ok":true,"command":"resolve-conflict","data":""" +
+        (choice?.let { "\"$it\"" } ?: "null") + "}"
 
     override fun remark(game: String): String {
         require(game.startsWith("3ds-"))
@@ -321,8 +365,8 @@ class FakeRelay(val service: FakeService, val device: String = "tablet") : Relay
         val l = side(device, localSavedAt ?: service.now, last?.first)
         val s = side(server.device, server.time, server.number)
         check(local.isNotEmpty())
-        return """{"ok":true,"command":"$command","data":{"action":"conflict",""" +
-            """"server":$s,"local":$l,"held":null}}"""
+        return """{"ok":true,"command":"$command","data":{"game":"g","action":"conflict",""" +
+            """"server":$s,"local":$l,"message":"fake conflict","held":null}}"""
     }
 }
 

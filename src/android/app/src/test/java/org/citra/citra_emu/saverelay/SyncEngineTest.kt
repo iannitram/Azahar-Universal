@@ -649,6 +649,8 @@ class SyncEngineTest {
         engine.launch(title, FakePrompter())
         put("$save/main", "tablet change".toByteArray())
         engine.quit(title)
+        // The shared rule cannot decide this one, so the person is asked.
+        relay.ruleAnswer = relay.ruled(null)
         // Both change before the next sync.
         service.pushFrom("console", mapOf("savedata/main" to "console change".toByteArray()))
         put("$save/main", "tablet change 2".toByteArray())
@@ -900,6 +902,8 @@ class SyncEngineTest {
         put("$save/main", "tablet rev 2".toByteArray())
         engine.quit(title)
 
+        // The shared rule cannot decide this one, so the person is asked.
+        relay.ruleAnswer = relay.ruled(null)
         // Both change before the next sync.
         service.pushFrom("console", mapOf("savedata/main" to "console rev 3".toByteArray()))
         put("$save/main", "tablet diverged".toByteArray())
@@ -1054,6 +1058,7 @@ class SyncEngineTest {
         assertTrue(uiFalse.notices.single().contains("unchanged"))
 
         // If a revision without 00009999 resolves via KEEP_SERVER, tidy() also leaves it alone.
+        relay.ruleAnswer = relay.ruled(null)
         service.pushFrom("console", mapOf("savedata/main" to "console rev 3".toByteArray()))
         engine.launch(
             fallbackTitle,

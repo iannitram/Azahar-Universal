@@ -22,15 +22,23 @@ class SyncNowTest {
     private val titleId = "0004000000001234"
     private val title = SyncTitle(titleId, "Synthetic Adventure", emptyList())
 
-    private class RecordingPrompter : SyncPrompter {
+    private class RecordingPrompter(private val choice: ConflictChoice = ConflictChoice.CANCEL) :
+        SyncPrompter {
+        var conflictAsked = 0
         val notices = mutableListOf<String>()
         override fun progress(text: String) = Unit
         override fun notice(text: String) {
             notices += text
         }
         override fun askHeld(gameName: String, device: String, since: String) = HeldChoice.CANCEL
-        override fun askConflict(gameName: String, server: RelaySide?, local: RelaySide?) =
-            ConflictChoice.CANCEL
+        override fun askConflict(
+            gameName: String,
+            server: RelaySide?,
+            local: RelaySide?
+        ): ConflictChoice {
+            conflictAsked++
+            return choice
+        }
     }
 
     private fun setupUserDir(saveBytes: ByteArray? = "local-v1".toByteArray()): File {
@@ -56,8 +64,7 @@ class SyncNowTest {
         val engine = SyncEngine(
             relay,
             FileSaveFs(userDir),
-            workDir,
-            conflicts = ConflictRule.NEWEST_WINS
+            workDir
         )
         val ui = RecordingPrompter()
 
@@ -84,8 +91,7 @@ class SyncNowTest {
         val engine = SyncEngine(
             relay,
             FileSaveFs(userDir),
-            workDir,
-            conflicts = ConflictRule.NEWEST_WINS
+            workDir
         )
         val ui = RecordingPrompter()
 
@@ -107,8 +113,7 @@ class SyncNowTest {
         val engine = SyncEngine(
             relay,
             FileSaveFs(userDir),
-            workDir,
-            conflicts = ConflictRule.NEWEST_WINS
+            workDir
         )
         val ui = RecordingPrompter()
 
@@ -122,7 +127,7 @@ class SyncNowTest {
         assertTrue(result.ok)
         assertEquals("console-newer", readLocalSave(userDir))
         assertNull(service.mark)
-        assertTrue(ui.notices.any { it.contains("the service is newer") })
+        assertTrue(ui.notices.any { it.contains("the service is kept") })
     }
 
     @Test
@@ -135,8 +140,7 @@ class SyncNowTest {
         val engine = SyncEngine(
             relay,
             FileSaveFs(userDir),
-            workDir,
-            conflicts = ConflictRule.NEWEST_WINS
+            workDir
         )
         val ui = RecordingPrompter()
 
@@ -157,8 +161,7 @@ class SyncNowTest {
         val engine = SyncEngine(
             relay,
             FileSaveFs(userDir),
-            workDir,
-            conflicts = ConflictRule.NEWEST_WINS
+            workDir
         )
         val ui = RecordingPrompter()
 
@@ -184,8 +187,7 @@ class SyncNowTest {
         val engine = SyncEngine(
             relay,
             FileSaveFs(userDir),
-            workDir,
-            conflicts = ConflictRule.NEWEST_WINS
+            workDir
         )
         val ui = RecordingPrompter()
 
@@ -223,6 +225,8 @@ class SyncNowTest {
             override fun status(manifestJson: String, savesDir: String) =
                 inner.status(manifestJson, savesDir)
 
+            override fun resolveConflict(reportJson: String?) = inner.resolveConflict(reportJson)
+
             override fun remark(game: String) = inner.remark(game)
 
             override fun history(game: String) = inner.history(game)
@@ -233,8 +237,7 @@ class SyncNowTest {
         val engine = SyncEngine(
             relay,
             FileSaveFs(userDir),
-            workDir,
-            conflicts = ConflictRule.NEWEST_WINS
+            workDir
         )
         val ui = RecordingPrompter()
 
@@ -263,8 +266,7 @@ class SyncNowTest {
         val engine = SyncEngine(
             relay,
             FileSaveFs(userDir),
-            workDir,
-            conflicts = ConflictRule.NEWEST_WINS
+            workDir
         )
         val ui = RecordingPrompter()
 
@@ -281,6 +283,50 @@ class SyncNowTest {
         assertTrue(result.notice!!.contains("this device is newer"))
     }
 
+    /** Both sides changed since the last sync and the shared rule answers "ask". */
+    private fun undecidedConflict(): Triple<File, FakeRelay, SyncEngine> {
+        val userDir = setupUserDir("base".toByteArray())
+        val service = FakeService()
+        val relay = FakeRelay(service, device = "tablet")
+        val engine = SyncEngine(relay, FileSaveFs(userDir), tmp.newFolder("work-undecided"))
+        assertTrue(engine.syncNow(title, RecordingPrompter()).ok)
+        service.pushFrom("console", mapOf("savedata/main.sav" to "console".toByteArray()))
+        File(userDir, "${AzaharLayout.saveDir(titleId)}/main.sav").writeText("tablet")
+        relay.ruleAnswer = relay.ruled(null)
+        relay.calls.clear()
+        return Triple(userDir, relay, engine)
+    }
+
+    @Test
+    fun syncNowAsksWhenTheRuleCannotDecideAndCancelChangesNothing() {
+        val (userDir, relay, engine) = undecidedConflict()
+        val ui = RecordingPrompter(ConflictChoice.CANCEL)
+
+        val result = engine.syncNow(title, ui)
+
+        assertEquals(1, ui.conflictAsked)
+        assertFalse(result.ok)
+        assertEquals("conflict_cancel", result.outcome)
+        assertEquals(Words.conflictUndecided(title.name), result.notice)
+        assertEquals(listOf(Words.conflictUndecided(title.name)), ui.notices)
+        assertEquals(listOf("pull"), relay.calls)
+        assertEquals("tablet", readLocalSave(userDir))
+        assertEquals("console", String(relay.service.current!!.files["savedata/main.sav"]!!))
+    }
+
+    @Test
+    fun syncNowFollowsThePlayersChoiceWhenTheRuleCannotDecide() {
+        val (userDir, relay, engine) = undecidedConflict()
+        val ui = RecordingPrompter(ConflictChoice.KEEP_LOCAL)
+
+        val result = engine.syncNow(title, ui)
+
+        assertTrue(result.ok)
+        assertEquals("tablet", readLocalSave(userDir))
+        assertEquals("tablet", String(relay.service.current!!.files["savedata/main.sav"]!!))
+        assertEquals(Words.syncedNow(title.name), result.notice)
+    }
+
     @Test
     fun syncNowFirstSyncKeepsServerAndClearsMark() {
         val userDir = setupUserDir("local-first".toByteArray())
@@ -291,8 +337,7 @@ class SyncNowTest {
         val engine = SyncEngine(
             relay,
             FileSaveFs(userDir),
-            workDir,
-            conflicts = ConflictRule.NEWEST_WINS
+            workDir
         )
         val ui = RecordingPrompter()
 
@@ -312,8 +357,7 @@ class SyncNowTest {
         val engine = SyncEngine(
             relay,
             FileSaveFs(userDir),
-            workDir,
-            conflicts = ConflictRule.NEWEST_WINS
+            workDir
         )
         val ui = RecordingPrompter()
 
@@ -343,8 +387,7 @@ class SyncNowTest {
             val engine = SyncEngine(
                 relay,
                 FileSaveFs(userDir),
-                workDir,
-                conflicts = ConflictRule.NEWEST_WINS
+                workDir
             )
             val coordinator = SyncCoordinator(worker = worker)
             coordinator.attach(

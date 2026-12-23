@@ -90,10 +90,12 @@ data class SyncNowResult(
  * - [remark], when the app is back in front: the mark a checkpoint could not write is written
  *   (save-relay#676).
  *
- * A title's first sync on this device (no sync history in save-relay for it) prefers the
- * service's copy and keeps this device's as a backup (PM ruling on #6, 2026-12-05). Later
- * conflicts are asked ([SyncPrompter.askConflict]) under [ConflictRule.ASK], the default; the
- * app runs [ConflictRule.NEWEST_WINS] (#6): the newer copy is kept and the other stays a backup.
+ * A conflict in [launch] or [syncNow] is settled by save-relay's shared rule
+ * ([RelayClient.resolveConflict], #6): a title's first sync on this device (no sync history in
+ * save-relay for it) prefers the service's copy, later the newer copy wins, and the other copy
+ * stays a backup. Only when the rule cannot decide is the person asked
+ * ([SyncPrompter.askConflict]). A push never resolves one: [quit] and [checkpoint] leave both
+ * copies as they are for the next sync.
  *
  * Calls are not thread-safe: the app runs them one at a time on one worker (`SaveSync`).
  */
@@ -102,8 +104,6 @@ class SyncEngine(
     private val fs: SaveFs,
     private val workDir: File,
     private val log: (String) -> Unit = {},
-    /** How a conflict is settled: asked (the default, #4) or the newer copy wins (#6). */
-    private val conflicts: ConflictRule = ConflictRule.ASK,
     /**
      * How many times the app has come back to the front (#38). A checkpoint reads it around its
      * copy: a different value means the person resumed the game while the copy was running, so the
@@ -254,44 +254,33 @@ class SyncEngine(
                         ui.notice(Words.failed(title.name, answer.message))
                         return LaunchResult(true, true, "conflict_again")
                     }
-                    if (answer.local?.revision == null) {
-                        if (ui.isCancelled) {
-                            // Stopped during the first pull: skip the resolving pull and apply.
-                            // The quit push still runs and clears the mark that pull wrote.
-                            return LaunchResult(false, true, "cancelled_first_sync")
-                        }
-                        // First sync of this title on this device: the service's copy wins and
-                        // this device's goes to the backups (PM ruling, #6).
-                        firstSync = true
-                        resolve = KEEP_SERVER
-                        continue
-                    }
+                    // No revision on this side: this title has no sync history here yet.
+                    val noHistory = answer.local?.revision == null
                     if (ui.isCancelled) {
-                        return LaunchResult(false, true, "cancelled_conflict")
+                        // Stopped during the pull: skip the resolving pull and apply. The quit
+                        // push still runs and clears the mark that pull wrote.
+                        val outcome =
+                            if (noHistory) "cancelled_first_sync" else "cancelled_conflict"
+                        return LaunchResult(false, true, outcome)
                     }
-                    resolve = when (conflicts) {
-                        // #6: the newer copy is kept, the other one stays in save-relay's backups.
-                        ConflictRule.NEWEST_WINS -> Conflict.resolve(answer.server, answer.local)
-                            .also { choice ->
-                                val tied = Conflict.isTieOrUnparseable(answer.server, answer.local)
-                                ui.notice(
-                                    Words.conflictKept(title.name, choice == KEEP_LOCAL, tied)
-                                )
-                            }
+                    val ruled = sharedRule(answer)
+                    resolve = ruled ?: when (
+                        ui.askConflict(title.name, answer.server, answer.local)
+                    ) {
+                        ConflictChoice.KEEP_SERVER -> KEEP_SERVER
 
-                        ConflictRule.ASK -> when (
-                            ui.askConflict(title.name, answer.server, answer.local)
-                        ) {
-                            ConflictChoice.KEEP_SERVER -> KEEP_SERVER
+                        ConflictChoice.KEEP_LOCAL -> KEEP_LOCAL
 
-                            ConflictChoice.KEEP_LOCAL -> KEEP_LOCAL
-
-                            ConflictChoice.CANCEL -> return LaunchResult(
-                                false,
-                                false,
-                                "conflict_cancel"
-                            )
-                        }
+                        ConflictChoice.CANCEL -> return LaunchResult(
+                            false,
+                            false,
+                            "conflict_cancel"
+                        )
+                    }
+                    // A first sync that keeps the service's copy has its own notice (`apply`).
+                    firstSync = noHistory && resolve == KEEP_SERVER
+                    if (ruled != null && !firstSync) {
+                        ui.notice(Words.conflictKept(title.name, ruled == KEEP_LOCAL))
                     }
                 }
 
@@ -456,15 +445,28 @@ class SyncEngine(
                         ui.notice(text)
                         return SyncNowResult(ok = false, outcome = "conflict_again", notice = text)
                     }
-                    if (answer.local?.revision == null) {
-                        firstSync = true
-                        resolve = KEEP_SERVER
-                        continue
+                    val ruled = sharedRule(answer)
+                    resolve = ruled ?: when (
+                        ui.askConflict(title.name, answer.server, answer.local)
+                    ) {
+                        ConflictChoice.KEEP_SERVER -> KEEP_SERVER
+
+                        ConflictChoice.KEEP_LOCAL -> KEEP_LOCAL
+
+                        ConflictChoice.CANCEL -> {
+                            val text = Words.conflictUndecided(title.name)
+                            ui.notice(text)
+                            return SyncNowResult(
+                                ok = false,
+                                outcome = "conflict_cancel",
+                                notice = text
+                            )
+                        }
                     }
-                    val choice = Conflict.resolve(answer.server, answer.local)
-                    val tied = Conflict.isTieOrUnparseable(answer.server, answer.local)
-                    recordingUi.notice(Words.conflictKept(title.name, choice == KEEP_LOCAL, tied))
-                    resolve = choice
+                    firstSync = answer.local?.revision == null && resolve == KEEP_SERVER
+                    if (ruled != null && !firstSync) {
+                        recordingUi.notice(Words.conflictKept(title.name, ruled == KEEP_LOCAL))
+                    }
                 }
 
                 else -> {
@@ -738,6 +740,14 @@ class SyncEngine(
         return true
     }
 
+    /** The shared rule's resolve for a conflict [answer]; null means ask the person. */
+    private fun sharedRule(answer: RelayAnswer): String? = try {
+        Conflict.choice(relay.resolveConflict(answer.report))
+    } catch (e: Exception) {
+        log("resolveConflict failed: ${e.javaClass.simpleName}")
+        null
+    }
+
     private fun inert() = LaunchResult(boot = true, pushAtQuit = false, outcome = "not_set_up")
 
     private fun failed(title: SyncTitle, ui: SyncPrompter, answer: RelayAnswer): LaunchResult {
@@ -883,15 +893,17 @@ object Words {
     fun couldNotRead(game: String) = "Couldn't read $game's save folder, so it was not synced. " +
         "It starts on the save on this device."
 
-    fun conflictKept(game: String, keptLocal: Boolean, tied: Boolean = false): String {
-        val kept = if (keptLocal) "this device" else "the service"
-        val backup = if (keptLocal) "the service" else "this device"
-        if (tied) {
-            return "Both changed: $game's save from $kept is kept. " +
-                "The save from $backup is kept as a backup."
-        }
-        return "Both changed: $game's save from $kept is newer, so it is kept. " +
-            "The save from $backup is kept as a backup."
+    fun conflictUndecided(game: String) =
+        "$game's save changed both here and on the service, so nothing was changed. " +
+            "Start the game to choose which save to keep."
+
+    fun conflictKept(game: String, keptLocal: Boolean): String = if (keptLocal) {
+        "Both changed: $game's save from this device is newer, so it is kept. " +
+            "The save from the service is kept as a backup."
+    } else {
+        // The service's copy is also kept on a tie, so this does not say it is newer.
+        "Both changed: $game's save from the service is kept, as the one on this device " +
+            "is not newer. The save from this device is kept as a backup."
     }
 
     fun restored(game: String) =

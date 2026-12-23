@@ -9,6 +9,8 @@
 package org.citra.citra_emu.saverelay
 
 import java.io.File
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -34,9 +36,7 @@ class SaveBackupsTest {
 
     private val service = FakeService()
     private val relay = FakeRelay(service)
-    private val engine by lazy {
-        SyncEngine(relay, fs, work, conflicts = ConflictRule.NEWEST_WINS)
-    }
+    private val engine by lazy { SyncEngine(relay, fs, work) }
 
     private fun put(rel: String, bytes: ByteArray) {
         File(user, rel).also {
@@ -127,53 +127,114 @@ class SaveBackupsTest {
 
         assertEquals("pulled", engine.launch(title, ui).outcome)
         assertArrayEquals("console change".toByteArray(), read("$save/main"))
-        assertTrue(
-            ui.notices.contains(Words.conflictKept(title.name, keptLocal = false, tied = true))
-        )
+        assertTrue(ui.notices.contains(Words.conflictKept(title.name, keptLocal = false)))
         assertFalse(ui.notices.any { it.contains("is newer") })
     }
 
-    @Test
-    fun anUnparseableTimestampKeepsTheServiceCopyWithoutSayingNewer() {
-        bothChanged()
-        relay.localSavedAt = service.now + 1000
-        val brokenTimeRelay = object : RelayClient by relay {
-            override fun pull(manifestJson: String, savesDir: String, resolve: String?): String {
-                val raw = relay.pull(manifestJson, savesDir, resolve)
-                return if (resolve == null) {
-                    raw.replace(service.stamp(service.current!!.time), "not a time")
-                } else {
-                    raw
-                }
+    /** A relay whose first conflict answer has a service time that does not parse. */
+    private fun brokenTimeRelay() = object : RelayClient by relay {
+        override fun pull(manifestJson: String, savesDir: String, resolve: String?): String {
+            val raw = relay.pull(manifestJson, savesDir, resolve)
+            return if (resolve == null) {
+                raw.replace(service.stamp(service.current!!.time), "not a time")
+            } else {
+                raw
             }
         }
-        val badTimeEngine =
-            SyncEngine(brokenTimeRelay, fs, work, conflicts = ConflictRule.NEWEST_WINS)
-        val ui = FakePrompter()
-
-        assertEquals("pulled", badTimeEngine.launch(title, ui).outcome)
-        assertArrayEquals("console change".toByteArray(), read("$save/main"))
-        assertTrue(
-            ui.notices.contains(Words.conflictKept(title.name, keptLocal = false, tied = true))
-        )
-        assertFalse(ui.notices.any { it.contains("is newer") })
     }
 
     @Test
-    fun conflictTieDetectionHandlesOffsetsAndUnparseableTimes() {
-        val utc = RelaySide("console", "2026-12-14T15:31:12Z", 3L)
-        val offsetSame = RelaySide("tablet", "2026-12-14T08:31:12-07:00", 2L)
-        val later = RelaySide("tablet", "2026-12-14T16:00:00Z", 2L)
-        val invalid = RelaySide("tablet", "not a time", 2L)
+    fun anUnparseableTimestampAsksThePlayer() {
+        bothChanged()
+        relay.localSavedAt = service.now + 1000
+        val badTimeEngine = SyncEngine(brokenTimeRelay(), fs, work)
+        val ui = FakePrompter(conflict = mutableListOf(ConflictChoice.KEEP_LOCAL))
 
-        assertTrue(Conflict.isTieOrUnparseable(utc, offsetSame))
-        assertTrue(Conflict.isTieOrUnparseable(utc, invalid))
-        assertTrue(Conflict.isTieOrUnparseable(null, later))
-        assertFalse(Conflict.isTieOrUnparseable(utc, later))
-        assertTrue(Words.conflictKept(title.name, keptLocal = false).contains("is newer"))
-        assertFalse(
-            Words.conflictKept(title.name, keptLocal = false, tied = true).contains("is newer")
+        assertEquals("pushed", badTimeEngine.launch(title, ui).outcome)
+        assertEquals(1, ui.conflictAsked)
+        assertArrayEquals(
+            "tablet change 2".toByteArray(),
+            service.current!!.files["savedata/main"]
         )
+        assertFalse(ui.notices.any { it.startsWith("Both changed") })
+    }
+
+    @Test
+    fun theReportGoesToTheSharedRuleUnchangedAndItsAnswerIsFollowed() {
+        bothChanged()
+        // The local copy is older: only the rule's answer can make the engine keep it.
+        relay.localSavedAt = service.now - 1000
+        relay.ruleAnswer = relay.ruled(SyncEngine.KEEP_LOCAL)
+        var conflictLine = ""
+        val recording = object : RelayClient by relay {
+            override fun pull(manifestJson: String, savesDir: String, resolve: String?) =
+                relay.pull(manifestJson, savesDir, resolve)
+                    .also { if (resolve == null) conflictLine = it }
+        }
+        val ui = FakePrompter()
+
+        val launch = SyncEngine(recording, fs, work).launch(title, ui)
+
+        assertEquals("pushed", launch.outcome)
+        assertEquals(0, ui.conflictAsked)
+        assertEquals(
+            Json.parseToJsonElement(conflictLine).jsonObject["data"],
+            Json.parseToJsonElement(relay.reports.last()!!)
+        )
+        assertTrue(ui.notices.contains(Words.conflictKept(title.name, keptLocal = true)))
+    }
+
+    @Test
+    fun aNullOrUnreadableRuleAnswerAsksAndCancelLosesNothing() {
+        bothChanged()
+        val backupsBefore = service.backups.size
+        val answers = listOf(
+            relay.ruled(null),
+            "not json",
+            """{"ok":false,"error":{"code":"usage","message":"x"}}"""
+        )
+        for (answer in answers) {
+            relay.ruleAnswer = answer
+            val ui = FakePrompter(conflict = mutableListOf(ConflictChoice.CANCEL))
+
+            val launch = engine.launch(title, ui)
+
+            assertEquals("conflict_cancel", launch.outcome)
+            assertFalse(launch.boot)
+            assertEquals(1, ui.conflictAsked)
+        }
+        assertArrayEquals("tablet change 2".toByteArray(), read("$save/main"))
+        assertArrayEquals(
+            "console change".toByteArray(),
+            service.current!!.files["savedata/main"]
+        )
+        assertEquals(backupsBefore, service.backups.size)
+    }
+
+    @Test
+    fun aRuleCallThatThrowsAsksThePlayer() {
+        bothChanged()
+        val throwing = object : RelayClient by relay {
+            override fun resolveConflict(reportJson: String?): String =
+                throw IllegalStateException("fake")
+        }
+        val ui = FakePrompter(conflict = mutableListOf(ConflictChoice.KEEP_SERVER))
+
+        assertEquals("pulled", SyncEngine(throwing, fs, work).launch(title, ui).outcome)
+        assertEquals(1, ui.conflictAsked)
+        assertArrayEquals("console change".toByteArray(), read("$save/main"))
+    }
+
+    @Test
+    fun theKeptCopyNoticeSaysNewerOnlyForThisDevice() {
+        assertTrue(
+            Words.conflictKept(title.name, keptLocal = true)
+                .contains("this device is newer")
+        )
+        // The rule keeps the service's copy on a tie too, so "newer" would not always be true.
+        val service = Words.conflictKept(title.name, keptLocal = false)
+        assertTrue(service.contains("the service is kept"))
+        assertTrue(service.contains("this device is not newer"))
     }
 
     @Test

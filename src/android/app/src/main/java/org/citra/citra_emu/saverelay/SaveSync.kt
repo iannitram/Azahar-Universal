@@ -235,7 +235,6 @@ object SaveSync {
             DocumentsSaveFs(context.contentResolver, PermissionsHandler.citraDirectory),
             paths(context).work,
             { log(it) },
-            ConflictRule.NEWEST_WINS,
             { coordinator.resumeStamp }
         )
         return t to e

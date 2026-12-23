@@ -208,6 +208,7 @@ class SyncCoordinatorTest {
         val syncedRelay = FakeRelay(service).apply {
             val hash = SaveMap.sha256("local".toByteArray().inputStream())
             last = 1L to mapOf("savedata/main" to hash)
+            ruleAnswer = ruled(null)
         }
         service.pushFrom("console", mapOf("savedata/main" to "server 2".toByteArray()))
         prepareLocal(idA, "local 2".toByteArray())

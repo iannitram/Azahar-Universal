@@ -32,6 +32,13 @@ interface RelayClient {
     fun status(manifestJson: String, savesDir: String): String
 
     /**
+     * save-relay's `resolveConflict` (save-relay#673): which copy the shared 3DS rule keeps for
+     * [reportJson], the `data` object of a `conflict` answer. The envelope's `data` is
+     * `"keep-server"`, `"keep-local"` or null (ask the player). No network.
+     */
+    fun resolveConflict(reportJson: String?): String
+
+    /**
      * save-relay's `remark`: writes back the open-elsewhere mark of the relay game [game] when a
      * checkpoint could not. With no mark waiting it touches no service.
      */
@@ -66,6 +73,8 @@ data class RelayAnswer(
     val heldDevice: String? = null,
     val heldSince: String? = null,
     val mirrorPending: Boolean = false,
+    /** The answer's `data` object as it came, for [RelayClient.resolveConflict]. */
+    val report: String? = null,
     /** What `remark` did with a waiting mark: its `data.outcome`. */
     val outcome: String? = null,
     val errorCode: String? = null,
@@ -115,6 +124,7 @@ data class RelayAnswer(
                 heldDevice = held?.text("device"),
                 heldSince = held?.text("since"),
                 mirrorPending = mirror?.bool("pending") == true,
+                report = (root["data"] as? JsonObject)?.toString(),
                 outcome = data.text("outcome")
             )
         }

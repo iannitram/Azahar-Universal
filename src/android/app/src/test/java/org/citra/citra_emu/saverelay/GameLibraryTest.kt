@@ -8,6 +8,7 @@ import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -31,9 +32,16 @@ class GameLibraryTest {
         var downloadCalls: Int = 0
         var cancelCalls: Int = 0
         var cleanupCalls: Int = 0
+        var listResponse: String = listEnvelope()
+        var planCalls: Int = 0
 
-        override fun gameFilesPlan(appId: String, destDir: String, stateDir: String): String =
-            planResponses[appId] ?: errorEnvelope("not_found", "not_yet_uploaded", "not found")
+        override fun gameFilesList(): String = listResponse
+
+        override fun gameFilesPlan(appId: String, destDir: String, stateDir: String): String {
+            planCalls++
+            return planResponses[appId]
+                ?: errorEnvelope("not_found", "not_yet_uploaded", "not found")
+        }
 
         override fun gameFilesInstalled(appId: String, destDir: String, stateDir: String): String =
             installedResponses[appId] ?: installedEnvelope(appId, ready = false)
@@ -476,7 +484,7 @@ class GameLibraryTest {
         val viewModel = GameLibraryViewModel(controller, gamesRoot, stateRoot)
 
         assertFalse(viewModel.isAvailable)
-        val ui = viewModel.refresh(listOf(PublishedGame("3ds-test-title-a")))
+        val ui = viewModel.refresh()
         assertTrue(ui.entries.isEmpty())
 
         val result = viewModel.install("3ds-test-title-a")
@@ -530,7 +538,169 @@ class GameLibraryTest {
         assertEquals("s.bin", observedDuringFallback!!.currentFile)
     }
 
+    /** An install as the screen leaves it: the game's folder and its app-private state. */
+    private fun installedHere(
+        client: FakeGameLibraryClient,
+        gamesRoot: File,
+        stateRoot: File,
+        appId: String
+    ) {
+        File(gamesRoot, appId).apply { mkdirs() }.resolve("synthetic.cci")
+            .writeBytes(ByteArray(8))
+        File(stateRoot, appId).mkdirs()
+        client.installedResponses[appId] = installedEnvelope(appId, ready = true)
+    }
+
+    private data class Screen(
+        val viewModel: GameLibraryViewModel,
+        val gamesRoot: File,
+        val stateRoot: File
+    )
+
+    private fun screenOf(client: FakeGameLibraryClient, name: String): Screen {
+        val gamesRoot = tempFolder.newFolder("games-$name")
+        val stateRoot = tempFolder.newFolder("state-$name")
+        val viewModel =
+            GameLibraryViewModel(GameLibraryController(client), gamesRoot, stateRoot)
+        return Screen(viewModel, gamesRoot, stateRoot)
+    }
+
+    @Test
+    fun refreshShowsWhatTheListSaysIsPublished() {
+        val client = FakeGameLibraryClient()
+        client.listResponse = listEnvelope("3ds-test-title-a", "3ds-test-title-b")
+        client.planResponses["3ds-test-title-a"] =
+            planEnvelope("3ds-test-title-a", 10L, 10L, 1L)
+        client.planResponses["3ds-test-title-b"] =
+            planEnvelope("3ds-test-title-b", 20L, 20L, 1L)
+        val (viewModel, _, _) = screenOf(client, "list")
+
+        val ui = viewModel.refresh()
+
+        assertEquals(listOf("3ds-test-title-a", "3ds-test-title-b"), ui.entries.map { it.appId })
+        assertEquals("3ds-test-title-a", ui.entries[0].title)
+        assertEquals(20L, ui.entries[1].totalBytes)
+        assertEquals(GameInstallStatus.NOT_INSTALLED, ui.entries[1].status)
+        assertNull(ui.listNotice)
+    }
+
+    @Test
+    fun anIdFromTheListThatIsNotAGameIdNeverBecomesAPath() {
+        val client = FakeGameLibraryClient()
+        client.listResponse = listEnvelope("../escape", "other-app", "3ds-A/b", "3ds-ok")
+        client.planResponses["3ds-ok"] = planEnvelope("3ds-ok", 10L, 10L, 1L)
+        val (viewModel, _, _) = screenOf(client, "ids")
+
+        assertEquals(listOf("3ds-ok"), viewModel.refresh().entries.map { it.appId })
+        assertEquals(1, client.planCalls)
+    }
+
+    @Test
+    fun aCloudThatDidNotAnswerOrWantsSignInIsNamedBesideTheOthersGames() {
+        val client = FakeGameLibraryClient()
+        client.listResponse = listEnvelope(
+            "3ds-test-title-a",
+            unreachable = listOf("nextcloud"),
+            reauthNeeded = listOf("gdrive")
+        )
+        client.planResponses["3ds-test-title-a"] =
+            planEnvelope("3ds-test-title-a", 10L, 10L, 1L)
+        val (viewModel, _, _) = screenOf(client, "partial")
+
+        val ui = viewModel.refresh()
+
+        assertEquals(1, ui.entries.size)
+        assertEquals(
+            GameLibraryWords.cloudUnreachable("Nextcloud") + "\n" +
+                GameLibraryWords.cloudNeedsSignIn("Google Drive"),
+            ui.listNotice
+        )
+    }
+
+    @Test
+    fun installedGamesStayListedAndRemovableWhenTheListCannotBeFetched() {
+        val client = FakeGameLibraryClient()
+        client.listResponse = errorEnvelope("server_unreachable", "retryable", "offline")
+        val (viewModel, gamesRoot, stateRoot) = screenOf(client, "offline")
+        installedHere(client, gamesRoot, stateRoot, "3ds-test-title-a")
+        // A folder of the player's own, which the library has no record of, is not offered.
+        File(gamesRoot, "3ds-my-own-roms").mkdirs()
+
+        val ui = viewModel.refresh()
+
+        val entry = ui.entries.single()
+        assertEquals("3ds-test-title-a", entry.appId)
+        assertEquals(GameInstallStatus.INSTALLED, entry.status)
+        assertNull(entry.errorMessage)
+        assertEquals("Nothing is asked of the cloud per game", 0, client.planCalls)
+        assertEquals(GameLibraryWords.listError("server_unreachable", "retryable"), ui.listNotice)
+
+        assertTrue(viewModel.remove(entry.appId) is GameRemoveResult.Removed)
+        assertTrue(viewModel.refresh().entries.isEmpty())
+        assertTrue(File(gamesRoot, "3ds-my-own-roms").isDirectory)
+    }
+
+    @Test
+    fun anInstalledGameTheListLacksStaysListed() {
+        val client = FakeGameLibraryClient()
+        client.listResponse =
+            listEnvelope("3ds-test-title-b", unreachable = listOf("dropbox"))
+        client.planResponses["3ds-test-title-b"] =
+            planEnvelope("3ds-test-title-b", 10L, 10L, 1L)
+        val (viewModel, gamesRoot, stateRoot) = screenOf(client, "mixed")
+        installedHere(client, gamesRoot, stateRoot, "3ds-test-title-a")
+
+        val ui = viewModel.refresh()
+
+        assertEquals(listOf("3ds-test-title-a", "3ds-test-title-b"), ui.entries.map { it.appId })
+        assertEquals(GameInstallStatus.INSTALLED, ui.entries[0].status)
+        assertEquals(1, client.planCalls)
+    }
+
+    @Test
+    fun listErrorsSayWhatThePlayerCanDo() {
+        assertEquals(
+            "Sign in again in Save sync to see your games.",
+            GameLibraryWords.listError("reauth_needed", "reauth_needed")
+        )
+        assertEquals(
+            "Could not reach your cloud right now. Try again in a moment.",
+            GameLibraryWords.listError("server_unreachable", "retryable")
+        )
+        assertEquals(
+            "Could not check published games. Try again.",
+            GameLibraryWords.listError("protocol", "fatal")
+        )
+    }
+
+    @Test
+    fun anUnreadableListIsAnErrorAndNotAnEmptyLibrary() {
+        val client = FakeGameLibraryClient()
+        val (viewModel, _, _) = screenOf(client, "unreadable")
+        for (line in listOf("", "not json", """{"ok":true,"command":"game-files-list"}""")) {
+            client.listResponse = line
+            assertEquals(
+                GameLibraryWords.listError("unreadable", "fatal"),
+                viewModel.refresh().listNotice
+            )
+        }
+    }
+
     private companion object {
+        fun listEnvelope(
+            vararg appIds: String,
+            unreachable: List<String> = emptyList(),
+            reauthNeeded: List<String> = emptyList()
+        ): String {
+            fun strings(items: List<String>) = items.joinToString(",") { "\"$it\"" }
+            val games = appIds.joinToString(",") {
+                """{"app_id":"$it","clouds":["dropbox"]}"""
+            }
+            return """{"ok":true,"command":"game-files-list","data":{"games":[$games],""" +
+                """"unreachable":[${strings(unreachable)}],""" +
+                """"reauth_needed":[${strings(reauthNeeded)}]}}"""
+        }
+
         fun planEnvelope(
             appId: String,
             bytesTotal: Long,

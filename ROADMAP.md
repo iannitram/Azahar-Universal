@@ -25,7 +25,7 @@ One line per feature, in the pipeline's block format: `- <id>: <title> (release:
 
 ## Current State (2026-12-18 Audit)
 
-All core 1.0 Android code (`M1`-`M13`, `S1`-`S2`, plus `save-relay#732` two-cloud mirror and `save-relay#733` 3DS Game Library) and Waves 4-12 Swarm hardening (`PR #69`, `PR #73`, `PR #74`, `PR #75`, `PR #76`, `PR #77`, `PR #78`, `PR #79`, `PR #81`) are merged on `master`, backed by 21 main Kotlin modules in `saverelay/`, 4 linked-only bridge modules in `src/saveRelay/`, 17 JVM unit-test files (237 `@Test` methods), and 1 instrumented smoke test (`SaveRelaySmokeTest`, 3 `@Test` methods).
+All core 1.0 Android code (`M1`-`M13`, `S1`-`S2`, plus `save-relay#732` two-cloud mirror and `save-relay#733` 3DS Game Library) and Waves 4-12 Swarm hardening (`PR #69`, `PR #73`, `PR #74`, `PR #75`, `PR #76`, `PR #77`, `PR #78`, `PR #79`, `PR #81`) are merged on `master`, backed by 21 main Kotlin modules in `saverelay/`, 4 linked-only bridge modules in `src/saveRelay/`, 17 JVM unit-test files (257 `@Test` methods), and 1 instrumented smoke test (`SaveRelaySmokeTest`, 3 `@Test` methods).
 
 ### Spec Compliance Matrix (M1-M13, S1-S2)
 
@@ -49,8 +49,8 @@ All core 1.0 Android code (`M1`-`M13`, `S1`-`S2`, plus `save-relay#732` two-clou
 
 ### Landed Cross-Repo Extensions (Unmapped Prior to 2026-12-18)
 
-- **Two-cloud mirror (`save-relay#732` / X24, PR #68, PR #73, PR #75, PR #76, PR #77, PR #78, PR #81):** Optional second cloud (Dropbox or Google Drive) in Save sync settings with loopback OAuth (`cancelActive()` & `accept()`/`finish()` exception separation), plain-word status, manual "Sync now" catch-up, busy-guard, and `data.mirror.pending` notices. Owes upgraded Wave 12 `#71` patch apply, S12+ verification (`save-relay#735`), and post-`rc.4` `.aar` pin.
-- **3DS Game Library installer (`save-relay#733` / X25, PR #67, PR #73, PR #76, PR #77, PR #78, PR #81):** `GameLibrary.kt`, `SaveRelayGameLibrary.kt`, and `GameLibraryDialog.kt` for installing/removing published 3DS titles over mirrored clouds with failover (including fallback `progress()` polling), space checks, live progress polling, `handedOff` dialog lock & `threw` error guards, TalkBack accessibility (localized action descriptions, `maxLines = 2`, non-focusable dividers), narrow-width layout safety, `Locale.ROOT` ROM scanning, and protected save-folder guards. Owes upgraded Wave 12 `#71` patch apply, S12+ verification (`save-relay#735`), and post-`rc.4` `.aar` pin.
+- **Two-cloud mirror (`save-relay#732` / X24, PR #68, PR #73, PR #75, PR #76, PR #77, PR #78, PR #81):** Optional second cloud (Dropbox or Google Drive) in Save sync settings with loopback OAuth (`cancelActive()` & `accept()`/`finish()` exception separation), plain-word status, manual "Sync now" catch-up, busy-guard, and `data.mirror.pending` notices. Owes upgraded Wave 12 `#71` patch apply, S12+ verification (`save-relay#735`, not yet run with the list), and post-`rc.4` `.aar` pin.
+- **3DS Game Library installer (`save-relay#733` / X25, PR #67, PR #73, PR #76, PR #77, PR #78, PR #81):** `GameLibrary.kt`, `SaveRelayGameLibrary.kt`, and `GameLibraryDialog.kt` for listing (save-relay's `gameFilesList`), installing and removing published 3DS titles over mirrored clouds with failover (including fallback `progress()` polling), space checks, live progress polling, `handedOff` dialog lock & `threw` error guards, TalkBack accessibility (localized action descriptions, `maxLines = 2`, non-focusable dividers), narrow-width layout safety, `Locale.ROOT` ROM scanning, and protected save-folder guards. Owes upgraded Wave 12 `#71` patch apply, S12+ verification (`save-relay#735`, not yet run with the list), and post-`rc.4` `.aar` pin.
 
 ## Milestones
 

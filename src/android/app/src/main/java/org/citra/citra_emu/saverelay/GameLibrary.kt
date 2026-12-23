@@ -28,6 +28,13 @@ interface GameLibraryClient {
     /** True when save-relay game-files support is linked into this build. */
     val isAvailable: Boolean
 
+    /**
+     * What is published for Android on the signed-in clouds (save-relay#733): `data.games` (each
+     * `app_id` with its `clouds`), `data.unreachable` and `data.reauth_needed`. An error envelope
+     * means that no cloud gave a usable list. Makes network requests.
+     */
+    fun gameFilesList(): String
+
     fun gameFilesPlan(appId: String, destDir: String, stateDir: String): String
 
     fun gameFilesInstalled(appId: String, destDir: String, stateDir: String): String
@@ -61,6 +68,8 @@ object NoOpGameLibraryClient : GameLibraryClient {
             """"message":"Game library is not available right now."}}"""
 
     override val isAvailable: Boolean = false
+
+    override fun gameFilesList(): String = UNAVAILABLE
 
     override fun gameFilesPlan(appId: String, destDir: String, stateDir: String): String =
         UNAVAILABLE
@@ -103,6 +112,19 @@ data class GameLibraryEntry(
     val remoteRoot: String? = null,
     val errorCode: String? = null,
     val errorMessage: String? = null
+)
+
+/** The Game Library's rows, and what the player should know when the list is not whole. */
+data class GameCatalog(val entries: List<GameLibraryEntry>, val notice: String? = null)
+
+/** Parsed view of a `gameFilesList` JSON envelope; [unreachable] and [reauthNeeded] name clouds. */
+data class GameFilesListAnswer(
+    val ok: Boolean,
+    val appIds: List<String> = emptyList(),
+    val unreachable: List<String> = emptyList(),
+    val reauthNeeded: List<String> = emptyList(),
+    val errorCode: String? = null,
+    val errorClass: String? = null
 )
 
 /** Live or final progress snapshot of a game-files download (`gameFilesProgress`). */
@@ -203,6 +225,73 @@ class GameLibraryController(
     /** True when at least one game-library client is available in this build. */
     val isAvailable: Boolean
         get() = client.isAvailable || fallbackClient?.isAvailable == true
+
+    /**
+     * The library screen's rows: the games `gameFilesList` says are published, and the games
+     * installed here that it does not name, so they stay visible and removable when a cloud, or
+     * every cloud, cannot say. Those are not looked up on a cloud. An id that is not a game's
+     * app id is left out before it is ever used as a path.
+     */
+    fun catalog(gamesRootDir: File, stateRootDir: File): GameCatalog {
+        if (!isAvailable) return GameCatalog(emptyList())
+        val source = if (client.isAvailable) client else fallbackClient!!
+        val answer = try {
+            GameLibraryJson.parseList(source.gameFilesList())
+        } catch (e: Exception) {
+            GameFilesListAnswer(ok = false)
+        }
+        val published = answer.appIds.filter { isValidAppId(it) }.toSet()
+        val local = installedHere(source, gamesRootDir, stateRootDir) - published
+        val entries = (published + local).sorted().map { appId ->
+            val game = PublishedGame(appId)
+            if (appId in published) {
+                inspectGame(game, gamesRootDir, stateRootDir)
+            } else {
+                installedEntry(game, freeSpaceProvider(gamesRootDir))
+            }
+        }
+        val notice = if (answer.ok) {
+            val lines = answer.unreachable.map {
+                GameLibraryWords.cloudUnreachable(cloudName(it))
+            } + answer.reauthNeeded.map {
+                GameLibraryWords.cloudNeedsSignIn(cloudName(it))
+            }
+            lines.joinToString("\n").ifEmpty { null }
+        } else {
+            GameLibraryWords.listError(answer.errorCode, answer.errorClass)
+        }
+        return GameCatalog(entries, notice)
+    }
+
+    /**
+     * The app ids with a folder in [gamesRootDir] that the library itself calls installed. Only an
+     * id with a state folder in app-private storage is asked about, so a folder the player made
+     * is never offered for removal.
+     */
+    private fun installedHere(
+        source: GameLibraryClient,
+        gamesRootDir: File,
+        stateRootDir: File
+    ): Set<String> = stateRootDir.list().orEmpty().filter { appId ->
+        val destDir = gameInstallDir(gamesRootDir, appId)
+        isValidAppId(appId) && destDir.isDirectory && GameLibraryJson.parseInstalled(
+            source.gameFilesInstalled(appId, destDir.path, gameStateDir(stateRootDir, appId).path)
+        ).let { it.ok && it.ready }
+    }.toSet()
+
+    private fun installedEntry(game: PublishedGame, freeBytes: Long?) = GameLibraryEntry(
+        appId = game.appId,
+        title = game.title,
+        status = GameInstallStatus.INSTALLED,
+        totalBytes = 0L,
+        remainingBytes = 0L,
+        partialBytes = 0L,
+        freeBytes = freeBytes,
+        hasEnoughSpace = true,
+        canResume = false
+    )
+
+    private fun cloudName(key: String): String = SyncService.fromKey(key)?.title ?: key
 
     /**
      * Evaluates each published 3DS game against local install state and the remote Android
@@ -606,7 +695,8 @@ data class GameLibraryUiState(
     val activeDownload: GameInstallProgress? = null,
     val isLoading: Boolean = false,
     val lastNotice: String? = null,
-    val lastError: String? = null
+    val lastError: String? = null,
+    val listNotice: String? = null
 )
 
 /**
@@ -624,12 +714,14 @@ class GameLibraryViewModel(
 
     val isAvailable: Boolean get() = controller.isAvailable
 
-    fun refresh(publishedGames: List<PublishedGame>): GameLibraryUiState {
+    /** Fetches the list and re-checks each game; makes network requests. */
+    fun refresh(): GameLibraryUiState {
         state = state.copy(isLoading = true, lastError = null)
-        val entries = controller.list(publishedGames, gamesRootDir, stateRootDir)
-        val freeBytes = entries.firstNotNullOfOrNull { it.freeBytes }
+        val catalog = controller.catalog(gamesRootDir, stateRootDir)
+        val freeBytes = catalog.entries.firstNotNullOfOrNull { it.freeBytes }
         state = state.copy(
-            entries = entries,
+            entries = catalog.entries,
+            listNotice = catalog.notice,
             freeBytes = freeBytes,
             isLoading = false
         )
@@ -707,6 +799,25 @@ object GameLibraryWords {
 
     fun installed(title: String): String = "$title is installed."
 
+    fun cloudUnreachable(cloud: String): String =
+        "$cloud did not answer, so games that are only there are not listed."
+
+    fun cloudNeedsSignIn(cloud: String): String =
+        "Sign in to $cloud again in Save sync. Games that are only there are not listed."
+
+    /** Why there is no list at all. */
+    fun listError(code: String?, errorClass: String?): String = when {
+        errorClass == "reauth_needed" || code == "reauth_needed" || code == "auth_failed" ->
+            "Sign in again in Save sync to see your games."
+
+        code == "not_set_up" -> errorMessage(code)
+
+        errorClass == "retryable" ->
+            "Could not reach your cloud right now. Try again in a moment."
+
+        else -> "Could not check published games. Try again."
+    }
+
     fun removed(title: String): String = "$title was removed. Your saves are untouched."
 
     fun noSpace(neededBytes: Long, freeBytes: Long?): String = if (freeBytes != null) {
@@ -769,6 +880,30 @@ object GameLibraryWords {
 
 /** Envelope parser for save-relay's `game-files-*` JSON answers. */
 internal object GameLibraryJson {
+    fun parseList(line: String): GameFilesListAnswer {
+        val unreadable =
+            GameFilesListAnswer(ok = false, errorCode = "unreadable", errorClass = "fatal")
+        val root = parseObject(line) ?: return unreadable
+        if (root.bool("ok") != true) {
+            val err = root.obj("error") ?: return unreadable
+            return GameFilesListAnswer(
+                ok = false,
+                errorCode = err.text("code"),
+                errorClass = err.text("class")
+            )
+        }
+        val data = root.obj("data") ?: return unreadable
+        val games = data["games"] as? JsonArray ?: return unreadable
+        fun strings(key: String): List<String> = (data[key] as? JsonArray).orEmpty()
+            .mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+        return GameFilesListAnswer(
+            ok = true,
+            appIds = games.mapNotNull { (it as? JsonObject)?.text("app_id") },
+            unreachable = strings("unreachable"),
+            reauthNeeded = strings("reauth_needed")
+        )
+    }
+
     fun parsePlan(line: String): GameFilesPlanAnswer {
         val root = parseObject(line) ?: return GameFilesPlanAnswer(
             ok = false,

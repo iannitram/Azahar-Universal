@@ -20,6 +20,10 @@ When a pull reports that both this device and the service changed, at a game's s
 
 When the answer is null, or cannot be read, the player is asked at a game's start. "Sync now" has no dialog for the question: it changes nothing and says to start the game. A push (quit or background) never settles a conflict; both copies stay as they are until the next sync.
 
+## The Game library
+
+The screen lists what `gameFilesList` says is published for Android, keeping only 3DS app ids (`3ds`, `3ds-...`), and shows each by its app id (the list has no titles). When a cloud did not answer or wants a new sign-in, the screen says so beside the other cloud's games. A game installed here that the list does not name stays listed and can be removed; it is found from the app's own state folder and save-relay's offline installed check.
+
 ## The background checkpoint and the mark
 
 When the app goes to the background with a game open (`onStop`), `SyncCoordinator.checkpointCurrent` queues save-relay's `checkpoint` on the sync worker: a push that keeps the open-elsewhere mark. The main thread waits at most 3 seconds for it. A checkpoint that takes longer is not stopped: it runs on, `WorkKeepAlive` keeps the process busy, and a quit push queues behind it, with the quit's own 3 second wait. The bound is that wait, not `pushBounded`, which is a full push and would clear the mark.

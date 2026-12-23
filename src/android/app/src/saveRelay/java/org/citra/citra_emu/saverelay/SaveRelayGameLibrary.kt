@@ -25,6 +25,8 @@ class SaveRelayGameLibrary(context: Context) : GameLibraryClient {
 
     override val isAvailable: Boolean = true
 
+    override fun gameFilesList(): String = relay().gameFilesList()
+
     override fun gameFilesPlan(appId: String, destDir: String, stateDir: String): String =
         relay().gameFilesPlan(appId, destDir, stateDir)
 

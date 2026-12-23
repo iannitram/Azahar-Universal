@@ -121,10 +121,11 @@ jobs:
       ANDROID_NDK_VERSION: 27.3.13750724
       ANDROID_PLATFORM: android-37.0
       ANDROID_CMAKE_VERSION: 3.31.6
-      # Post-v1.0.0-rc.4 save-relay commit on main carrying both gameFiles* (PR #67) and mirror*
-      # (PR #68) bindings (v1.0.0-rc.4 / d1d60e70 lacked mirror*). Bump together with
+      # Post-v1.0.0-rc.4 save-relay commit on main whose Kotlin wrapper has every call the app
+      # makes, among them resolveConflict (save-relay#673) and gameFilesList (save-relay#733,
+      # game-files version 5); v1.0.0-rc.4 lacks them. Bump together with
       # src/android/app/save-relay.properties once save-relay#375 publishes an Android .aar release.
-      SAVE_RELAY_REF: 4d83688223c98593f908239b3ed1051cf7f062f5
+      SAVE_RELAY_REF: 0cc8456019fdea0e26d5fc7788610e40ec5be802
     steps:
       - uses: actions/checkout@v6
         with:

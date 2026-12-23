@@ -235,7 +235,6 @@ object SaveSync {
             DocumentsSaveFs(context.contentResolver, PermissionsHandler.citraDirectory),
             paths(context).work,
             { log(it) },
-            ConflictRule.NEWEST_WINS,
             { coordinator.resumeStamp }
         )
         return t to e
@@ -307,8 +306,11 @@ object SaveSync {
         }
     }
 
-    /** Runs a manual sync for [game] from the game menu (S2); [done] runs on the main thread. */
-    fun syncNow(game: Game, done: (SyncNowResult) -> Unit) {
+    /**
+     * Runs a manual sync for [game] from the game menu (S2). [ui] is asked on the sync worker;
+     * [done] runs on the main thread.
+     */
+    fun syncNow(game: Game, ui: SyncPrompter, done: (SyncNowResult) -> Unit) {
         val context = CitraApplication.appContext
         worker.execute {
             val result = try {
@@ -336,7 +338,6 @@ object SaveSync {
                     )
 
                     else -> {
-                        val ui = BackupPrompter { }
                         val pair = titleAndEngine(context, game)
                         if (pair == null) {
                             SyncNowResult(

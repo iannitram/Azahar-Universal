@@ -150,6 +150,28 @@ class FakeRelay(val service: FakeService, val device: String = "tablet") : Relay
             """{"reachable":${service.reachable},"server":$server}}"""
     }
 
+    /** Every report passed to [resolveConflict], in order; not in [calls]: it is no service call. */
+    val reports = mutableListOf<String?>()
+
+    /**
+     * What [resolveConflict] answers. The rule is save-relay's and has its tests there, so this
+     * fake does not repeat it: each test sets the answer its case needs. The default is the one
+     * for a first sync.
+     */
+    var ruleAnswer: String = ruled(SyncEngine.KEEP_SERVER)
+
+    /** Answers [ruleAnswer] to a report with the fields save-relay requires (`SyncData`). */
+    override fun resolveConflict(reportJson: String?): String {
+        reports += reportJson
+        val report = Json.parseToJsonElement(reportJson!!).jsonObject
+        require(report["action"]!!.jsonPrimitive.content == "conflict")
+        for (key in listOf("game", "message", "counts")) require(key in report) { key }
+        return ruleAnswer
+    }
+
+    fun ruled(choice: String?): String = """{"ok":true,"command":"resolve-conflict","data":""" +
+        (choice?.let { "\"$it\"" } ?: "null") + "}"
+
     override fun remark(game: String): String {
         require(game.startsWith("3ds-"))
         if (!markWaiting) return remarked("nothing_to_do")
@@ -320,9 +342,11 @@ class FakeRelay(val service: FakeService, val device: String = "tablet") : Relay
     ): String {
         val l = side(device, localSavedAt ?: service.now, last?.first)
         val s = side(server.device, server.time, server.number)
+        val counts = """{"uploaded":0,"downloaded":0,"deleted":0}"""
         check(local.isNotEmpty())
-        return """{"ok":true,"command":"$command","data":{"action":"conflict",""" +
-            """"server":$s,"local":$l,"held":null}}"""
+        return """{"ok":true,"command":"$command","data":{"game":"g","action":"conflict",""" +
+            """"revision":null,"server":$s,"local":$l,"backup":null,"counts":$counts,""" +
+            """"message":"fake conflict","held":null}}"""
     }
 }
 

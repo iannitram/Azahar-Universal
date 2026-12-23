@@ -62,6 +62,44 @@ interface SyncHost {
     fun closeEmulation()
 }
 
+/**
+ * The prompter of a manual "Sync now" (S2): it asks the conflict question and waits for the
+ * answer. The notices reach the person through [SyncNowResult], and a save open elsewhere is not
+ * asked about.
+ *
+ * [show] puts the question on the screen and must call its last argument once the question is
+ * gone: with the chosen option's index, or null when it was not answered or cannot be shown
+ * (that counts as Cancel). Only the first call counts. The sync worker waits for it, so a
+ * question must not stay open behind another screen: a game started there would wait too.
+ */
+class SyncNowPrompter(
+    private val show: (message: String, options: List<String>, onAnswer: (Int?) -> Unit) -> Unit
+) : SyncPrompter {
+    override fun progress(text: String) = Unit
+
+    override fun notice(text: String) = Unit
+
+    override fun askHeld(gameName: String, device: String, since: String) = HeldChoice.CANCEL
+
+    override fun askConflict(
+        gameName: String,
+        server: RelaySide?,
+        local: RelaySide?
+    ): ConflictChoice {
+        val answers = Words.CONFLICT_ANSWERS
+        val choice = CompletableFuture<ConflictChoice>()
+        show(Words.conflictAsk(gameName, server, local), answers.map { it.first }) { index ->
+            choice.complete(index?.let { answers.getOrNull(it)?.second } ?: ConflictChoice.CANCEL)
+        }
+        return try {
+            choice.get()
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            ConflictChoice.CANCEL
+        }
+    }
+}
+
 /** The sync engine and title metadata prepared for a session on the worker thread. */
 data class SessionSetup(val title: SyncTitle, val engine: SyncEngine)
 
@@ -780,16 +818,8 @@ class SyncCoordinator(
             local: RelaySide?
         ): ConflictChoice = ask(
             ConflictChoice.CANCEL,
-            "$gameName's save changed both here and on " +
-                "${server?.device?.ifBlank { null } ?: "another device"} since the last sync." +
-                (server?.time?.takeIf { it.isNotBlank() }?.let { "\nSynced save: $it" } ?: "") +
-                (local?.time?.takeIf { it.isNotBlank() }?.let { "\nThis device: $it" } ?: "") +
-                "\nThe one you don't keep is saved as a backup.",
-            listOf(
-                "Keep synced save" to ConflictChoice.KEEP_SERVER,
-                "Keep this device's" to ConflictChoice.KEEP_LOCAL,
-                "Cancel" to ConflictChoice.CANCEL
-            )
+            Words.conflictAsk(gameName, server, local),
+            Words.CONFLICT_ANSWERS
         )
 
         private fun <T> ask(none: T, message: String, answers: List<Pair<String, T>>): T {

@@ -16,51 +16,28 @@ class ConflictTest {
     private val earlier = "2026-12-14T09:00:00Z"
     private val later = "2026-12-14T11:00:00Z"
 
-    private fun side(time: String) = RelaySide("console", time, 3L)
+    private fun ruled(data: String) = """{"ok":true,"command":"resolve-conflict","data":$data}"""
 
     @Test
-    fun theNewerLocalCopyWins() {
-        assertEquals(
-            SyncEngine.KEEP_LOCAL,
-            Conflict.resolve(side(server), RelaySide("tablet", later, null))
-        )
+    fun theSharedRulesChoiceIsReadFromItsAnswer() {
+        assertEquals(SyncEngine.KEEP_LOCAL, Conflict.choice(ruled("\"keep-local\"")))
+        assertEquals(SyncEngine.KEEP_SERVER, Conflict.choice(ruled("\"keep-server\"")))
     }
 
     @Test
-    fun theNewerServiceCopyWins() {
-        assertEquals(
-            SyncEngine.KEEP_SERVER,
-            Conflict.resolve(side(server), RelaySide("tablet", earlier, null))
+    fun aNullOrUnreadableAnswerMeansAskThePlayer() {
+        assertNull(Conflict.choice(ruled("null")))
+        assertNull(Conflict.choice(ruled("\"keep-both\"")))
+        assertNull(Conflict.choice(ruled("{}")))
+        assertNull(Conflict.choice("""{"ok":true,"command":"resolve-conflict"}"""))
+        assertNull(
+            Conflict.choice(
+                """{"ok":false,"command":"resolve-conflict","data":"keep-local",""" +
+                    """"error":{"code":"usage","message":"x"}}"""
+            )
         )
-    }
-
-    @Test
-    fun aTieGoesToTheServiceCopy() {
-        assertEquals(
-            SyncEngine.KEEP_SERVER,
-            Conflict.resolve(side(server), RelaySide("tablet", server, null))
-        )
-    }
-
-    @Test
-    fun anUnreadableTimeGoesToTheServiceCopy() {
-        assertEquals(
-            SyncEngine.KEEP_SERVER,
-            Conflict.resolve(side("not a time"), RelaySide("tablet", later, null))
-        )
-        assertEquals(SyncEngine.KEEP_SERVER, Conflict.resolve(null, null))
-    }
-
-    @Test
-    fun whitespacePaddedTimestampsResolveCorrectly() {
-        assertEquals(
-            SyncEngine.KEEP_LOCAL,
-            Conflict.resolve(side("  $server  "), RelaySide("tablet", " $later\n", null))
-        )
-        assertEquals(
-            SyncEngine.KEEP_SERVER,
-            Conflict.resolve(side(" $later "), RelaySide("tablet", " $server ", null))
-        )
+        assertNull(Conflict.choice("not json"))
+        assertNull(Conflict.choice(""))
     }
 
     @Test

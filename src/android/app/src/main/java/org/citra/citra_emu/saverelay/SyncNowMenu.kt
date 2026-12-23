@@ -8,12 +8,15 @@ package org.citra.citra_emu.saverelay
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.os.Handler
+import android.os.Looper
 import android.view.Gravity
 import android.view.View
 import android.widget.LinearLayout
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import com.google.android.material.R as MaterialR
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -30,6 +33,7 @@ import org.citra.citra_emu.model.Game
  */
 object SyncNowMenu {
     private val syncing = AtomicBoolean(false)
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     fun run(context: Context, game: Game) {
         val appContext = context.applicationContext
@@ -100,7 +104,10 @@ object SyncNowMenu {
             runCatching { progress?.dismiss() }
         }
         try {
-            SaveSync.syncNow(game) { result ->
+            val prompter = SyncNowPrompter { message, options, onAnswer ->
+                mainHandler.post { askConflict(ref.get(), message, options, onAnswer) }
+            }
+            SaveSync.syncNow(game, prompter) { result ->
                 cleanup()
                 val activity = ref.get()?.let(::findAliveActivity)
                 if (result.needsSignIn && activity != null) {
@@ -129,6 +136,51 @@ object SyncNowMenu {
         } catch (t: Throwable) {
             cleanup()
             throw t
+        }
+    }
+
+    /**
+     * On the main thread: shows the conflict question over the game list. It goes unanswered when
+     * the screen is not in view, or leaves it (another app, a rotation, a game started from a
+     * shortcut), so the sync worker never waits on a dialog no one can see.
+     */
+    private fun askConflict(
+        context: Context?,
+        message: String,
+        options: List<String>,
+        onAnswer: (Int?) -> Unit
+    ) {
+        val activity = context?.let(::findAliveActivity)
+        val lifecycle = (activity as? LifecycleOwner)?.lifecycle
+        if (activity == null || lifecycle == null ||
+            !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+        ) {
+            onAnswer(null)
+            return
+        }
+        try {
+            val dialog = MaterialAlertDialogBuilder(activity)
+                .setTitle(R.string.save_sync)
+                .setMessage(message)
+                .setCancelable(false)
+                .setPositiveButton(options[0]) { _, _ -> onAnswer(0) }
+                .setNeutralButton(options[1]) { _, _ -> onAnswer(1) }
+                .setNegativeButton(options[2]) { _, _ -> onAnswer(2) }
+                .create()
+            val observer = object : DefaultLifecycleObserver {
+                override fun onStop(owner: LifecycleOwner) {
+                    onAnswer(null)
+                    runCatching { dialog.dismiss() }
+                }
+            }
+            dialog.setOnDismissListener {
+                lifecycle.removeObserver(observer)
+                onAnswer(null)
+            }
+            dialog.show()
+            lifecycle.addObserver(observer)
+        } catch (_: Exception) {
+            onAnswer(null)
         }
     }
 

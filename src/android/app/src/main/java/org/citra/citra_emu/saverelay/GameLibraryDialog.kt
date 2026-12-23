@@ -94,14 +94,11 @@ object GameLibraryDialog {
         File(context.filesDir, STATE_DIR_NAME).apply { mkdirs() }
 
     /**
-     * Displays the Game Library dialog for [publishedGames]. Calls [onLibraryChanged] on the UI
-     * thread after an install or removal completes so the games list can refresh.
+     * Displays the Game Library dialog: the published games, fetched on the worker thread, and
+     * the installed ones. Calls [onLibraryChanged] on the UI thread after an install or removal
+     * completes so the games list can refresh.
      */
-    fun show(
-        activity: Activity,
-        publishedGames: List<PublishedGame> = emptyList(),
-        onLibraryChanged: (() -> Unit)? = null
-    ) {
+    fun show(activity: Activity, onLibraryChanged: (() -> Unit)? = null) {
         if (activity.isFinishing || activity.isDestroyed) return
         if (!showing.compareAndSet(false, true)) return
 
@@ -161,6 +158,11 @@ object GameLibraryDialog {
                 setPadding(0, 0, 0, gap)
                 accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
             }
+            val listNoticeView = TextView(activity).apply {
+                visibility = View.GONE
+                setPadding(0, 0, 0, gap)
+                accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+            }
             val progressBar = ProgressBar(
                 activity,
                 null,
@@ -188,6 +190,7 @@ object GameLibraryDialog {
 
             root.addView(freeSpaceView)
             root.addView(statusView)
+            root.addView(listNoticeView)
             root.addView(
                 progressBar,
                 LinearLayout.LayoutParams(
@@ -223,6 +226,7 @@ object GameLibraryDialog {
                 com.google.android.material.R.attr.colorError,
                 Color.RED
             )
+            listNoticeView.setTextColor(errorTextColor)
             val dismissed = AtomicBoolean(false)
             var dialogRef: AlertDialog? = null
             lateinit var refreshAction: () -> Unit
@@ -282,6 +286,12 @@ object GameLibraryDialog {
                     freeSpaceView.visibility = View.GONE
                 }
 
+                // Set only when it changes, so a screen reader does not repeat it on every render.
+                if (listNoticeView.text.toString() != ui.listNotice.orEmpty()) {
+                    listNoticeView.text = ui.listNotice.orEmpty()
+                }
+                listNoticeView.visibility = if (ui.listNotice != null) View.VISIBLE else View.GONE
+
                 val active = ui.activeDownload
                 val busy = active != null && active.state == GameLibraryController.STATE_RUNNING
                 dialogRef?.getButton(DialogInterface.BUTTON_NEUTRAL)?.isEnabled =
@@ -312,7 +322,8 @@ object GameLibraryDialog {
                             statusView.visibility = View.VISIBLE
                         }
 
-                        ui.entries.isEmpty() -> {
+                        // With a cloud silent, an empty list does not mean nothing is published.
+                        ui.entries.isEmpty() && ui.listNotice == null -> {
                             statusView.setTextColor(defaultTextColor)
                             statusView.setText(R.string.game_library_empty)
                             statusView.visibility = View.VISIBLE
@@ -389,7 +400,7 @@ object GameLibraryDialog {
                     }
                     worker.execute {
                         val updated = try {
-                            viewModel.refresh(publishedGames)
+                            viewModel.refresh()
                         } catch (_: Exception) {
                             viewModel.state.copy(
                                 isLoading = false,

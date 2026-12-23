@@ -294,22 +294,6 @@ class GameLibraryController(
     private fun cloudName(key: String): String = SyncService.fromKey(key)?.title ?: key
 
     /**
-     * Evaluates each published 3DS game against local install state and the remote Android
-     * manifest, returning status (`INSTALLED`, `NOT_INSTALLED`, `UPDATE`), sizes, and free space.
-     */
-    fun list(
-        publishedGames: List<PublishedGame>,
-        gamesRootDir: File,
-        stateRootDir: File
-    ): List<GameLibraryEntry> {
-        if (!isAvailable) return emptyList()
-        return publishedGames.mapNotNull { game ->
-            if (!isValidAppId(game.appId)) return@mapNotNull null
-            inspectGame(game, gamesRootDir, stateRootDir)
-        }
-    }
-
-    /**
      * Installs or resumes [appId] into [destDir] with checkpoints in [stateDir].
      *
      * Checks free space before starting and returns [GameInstallResult.Failed] with
@@ -612,7 +596,6 @@ class GameLibraryController(
     companion object {
         const val THREEDS_APP_PREFIX = "3ds-"
         const val THREEDS_ROOT_APP_ID = "3ds"
-        const val ANDROID_MANIFEST_SUFFIX = "/android/manifest.json"
         const val ERROR_NO_SPACE = "NO_SPACE"
         const val ERROR_NOT_AVAILABLE = "not_available"
         const val ERROR_INVALID_APP_ID = "invalid_app_id"
@@ -633,9 +616,6 @@ class GameLibraryController(
             "download_host_blocked"
         )
         private val PROTECTED_SEGMENTS = setOf("sdmc", "nintendo 3ds", "sysdata", "extdata")
-
-        /** Remote manifest path on either cloud for a 3DS Android game package. */
-        fun remoteManifestPath(appId: String): String = "game-files/$appId$ANDROID_MANIFEST_SUFFIX"
 
         /** Per-game install directory inside Azahar's scanned games folder. */
         fun gameInstallDir(gamesRootDir: File, appId: String): File = File(gamesRootDir, appId)

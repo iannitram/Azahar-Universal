@@ -102,17 +102,15 @@ class GameLibraryTest {
             bytesFree = 50_000L
         )
 
-        val controller = GameLibraryController(client)
-        val entries = controller.list(
-            publishedGames = listOf(
-                PublishedGame("3ds-test-title-a", "Test Title A"),
-                PublishedGame("3ds-test-title-b", "Test Title B"),
-                PublishedGame("3ds-test-title-c", "Test Title C"),
-                PublishedGame("../escape", "Invalid")
-            ),
-            gamesRootDir = gamesRoot,
-            stateRootDir = stateRoot
+        client.listResponse = listEnvelope(
+            "3ds-test-title-a",
+            "3ds-test-title-b",
+            "3ds-test-title-c",
+            "../escape"
         )
+
+        val controller = GameLibraryController(client)
+        val entries = controller.catalog(gamesRoot, stateRoot).entries
 
         assertEquals(3, entries.size)
 
@@ -195,11 +193,8 @@ class GameLibraryTest {
         }
 
         val controller = GameLibraryController(client)
-        val listed = controller.list(
-            listOf(PublishedGame("3ds-test-title-a")),
-            gamesRoot,
-            stateRoot
-        ).single()
+        client.listResponse = listEnvelope("3ds-test-title-a")
+        val listed = controller.catalog(gamesRoot, stateRoot).entries.single()
         assertTrue(listed.canResume)
         assertEquals(4_000L, listed.remainingBytes)
 
@@ -237,11 +232,8 @@ class GameLibraryTest {
 
         val controller = GameLibraryController(client = primary, fallbackClient = secondary)
 
-        val entries = controller.list(
-            listOf(PublishedGame("3ds-test-title-a", "Test Title A")),
-            gamesRoot,
-            stateRoot
-        )
+        primary.listResponse = listEnvelope("3ds-test-title-a")
+        val entries = controller.catalog(gamesRoot, stateRoot).entries
         assertEquals(1, entries.size)
         assertEquals(8_192L, entries.single().totalBytes)
         assertEquals(GameInstallStatus.NOT_INSTALLED, entries.single().status)
@@ -623,8 +615,11 @@ class GameLibraryTest {
         client.listResponse = errorEnvelope("server_unreachable", "retryable", "offline")
         val (viewModel, gamesRoot, stateRoot) = screenOf(client, "offline")
         installedHere(client, gamesRoot, stateRoot, "3ds-test-title-a")
-        // A folder of the player's own, which the library has no record of, is not offered.
+        // A folder of the player's own has no state folder, so it is not offered, even if the
+        // installed check would call it ready.
         File(gamesRoot, "3ds-my-own-roms").mkdirs()
+        client.installedResponses["3ds-my-own-roms"] =
+            installedEnvelope("3ds-my-own-roms", ready = true)
 
         val ui = viewModel.refresh()
 

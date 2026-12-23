@@ -18,7 +18,7 @@ Two allowances for save-relay's own code: ktlint skips `org/saverelay/` (its sty
 
 When a pull reports that both this device and the service changed, at a game's start or on "Sync now", the app passes the report's `data` to save-relay's `resolveConflict` and sends the answer back as the resolve. The rule is save-relay's (`docs/3ds.md`, "Conflicts", there): the newer copy wins, the service's copy on a tie and on a game's first sync, and the other copy stays in the backups. The app has no rule of its own. The player is told which copy was kept.
 
-When the answer is null, or cannot be read, the player is asked at a game's start. "Sync now" has no dialog for the question: it changes nothing and says to start the game. A push (quit or background) never settles a conflict; both copies stay as they are until the next sync.
+When the answer is null, or cannot be read, the player is asked, at a game's start and on "Sync now" alike. On "Sync now", when the player cancels or the game list goes out of view before an answer, nothing is changed and a notice says so. A push (quit or background) never settles a conflict; both copies stay as they are until the next sync.
 
 ## The Game library
 

@@ -25,7 +25,7 @@ One line per feature, in the pipeline's block format: `- <id>: <title> (release:
 
 ## Current State (2026-12-18 Audit)
 
-All core 1.0 Android code (`M1`-`M13`, `S1`-`S2`, plus `save-relay#732` two-cloud mirror and `save-relay#733` 3DS Game Library) and Waves 4-12 Swarm hardening (`PR #69`, `PR #73`, `PR #74`, `PR #75`, `PR #76`, `PR #77`, `PR #78`, `PR #79`, `PR #81`) are merged on `master`, backed by 21 main Kotlin modules in `saverelay/`, 4 linked-only bridge modules in `src/saveRelay/`, 17 JVM unit-test files (257 `@Test` methods), and 1 instrumented smoke test (`SaveRelaySmokeTest`, 3 `@Test` methods).
+All core 1.0 Android code (`M1`-`M13`, `S1`-`S2`, plus `save-relay#732` two-cloud mirror and `save-relay#733` 3DS Game Library) and Waves 4-12 Swarm hardening (`PR #69`, `PR #73`, `PR #74`, `PR #75`, `PR #76`, `PR #77`, `PR #78`, `PR #79`, `PR #81`) are merged on `master`, backed by 21 main Kotlin modules in `saverelay/`, 4 linked-only bridge modules in `src/saveRelay/`, 17 JVM unit-test files (259 `@Test` methods), and 1 instrumented smoke test (`SaveRelaySmokeTest`, 3 `@Test` methods).
 
 ### Spec Compliance Matrix (M1-M13, S1-S2)
 

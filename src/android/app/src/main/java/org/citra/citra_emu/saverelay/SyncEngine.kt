@@ -294,8 +294,9 @@ class SyncEngine(
 
     /**
      * Manual per-game sync from the game menu (S2) while the game is not running:
-     * reconciles pending work, flushes any waiting push, pulls the newest save (using newest-wins
-     * on conflict), and pushes so any local changes upload and the open-elsewhere mark is cleared.
+     * reconciles pending work, flushes any waiting push, pulls, and pushes so any local
+     * changes upload and the open-elsewhere mark is cleared. save-relay's shared rule settles a
+     * conflict; when it cannot, the person is asked, and with no answer nothing is changed.
      */
     fun syncNow(title: SyncTitle, ui: SyncPrompter): SyncNowResult {
         try {
@@ -895,7 +896,20 @@ object Words {
 
     fun conflictUndecided(game: String) =
         "$game's save changed both here and on the service, so nothing was changed. " +
-            "Start the game to choose which save to keep."
+            "Start the game or sync again to choose which save to keep."
+
+    fun conflictAsk(game: String, server: RelaySide?, local: RelaySide?) =
+        "$game's save changed both here and on " +
+            "${server?.device?.ifBlank { null } ?: "another device"} since the last sync." +
+            (server?.time?.takeIf { it.isNotBlank() }?.let { "\nSynced save: $it" } ?: "") +
+            (local?.time?.takeIf { it.isNotBlank() }?.let { "\nThis device: $it" } ?: "") +
+            "\nThe one you don't keep is saved as a backup."
+
+    val CONFLICT_ANSWERS = listOf(
+        "Keep synced save" to ConflictChoice.KEEP_SERVER,
+        "Keep this device's" to ConflictChoice.KEEP_LOCAL,
+        "Cancel" to ConflictChoice.CANCEL
+    )
 
     fun conflictKept(game: String, keptLocal: Boolean): String = if (keptLocal) {
         "Both changed: $game's save from this device is newer, so it is kept. " +

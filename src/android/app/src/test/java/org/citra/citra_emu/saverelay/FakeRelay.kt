@@ -11,8 +11,6 @@ package org.citra.citra_emu.saverelay
 
 import java.io.File
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonNull
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
@@ -155,40 +153,20 @@ class FakeRelay(val service: FakeService, val device: String = "tablet") : Relay
     /** Every report passed to [resolveConflict], in order; not in [calls]: it is no service call. */
     val reports = mutableListOf<String?>()
 
-    /** When set, [resolveConflict] answers this line instead of applying the rule. */
-    var ruleAnswer: String? = null
+    /**
+     * What [resolveConflict] answers. The rule is save-relay's and has its tests there, so this
+     * fake does not repeat it: each test sets the answer its case needs. The default is the one
+     * for a first sync.
+     */
+    var ruleAnswer: String = ruled(SyncEngine.KEEP_SERVER)
 
-    /** save-relay's shared conflict rule (`src/threeds/tie.rs`), as `resolveConflict` answers. */
+    /** Answers [ruleAnswer] to a report with the fields save-relay requires (`SyncData`). */
     override fun resolveConflict(reportJson: String?): String {
         reports += reportJson
-        ruleAnswer?.let { return it }
         val report = Json.parseToJsonElement(reportJson!!).jsonObject
-        fun side(key: String) = report[key] as? JsonObject
-        fun time(o: JsonObject) = try {
-            java.time.OffsetDateTime.parse(o["time"]!!.jsonPrimitive.content).toInstant()
-        } catch (e: java.time.format.DateTimeParseException) {
-            null
-        }
-        val local = side("local")
-        val server = side("server")
-        val choice = when {
-            report["action"]?.jsonPrimitive?.content != "conflict" -> null
-
-            local == null || server == null -> null
-
-            local["revision"].let { it == null || it is JsonNull } -> SyncEngine.KEEP_SERVER
-
-            else -> {
-                val l = time(local)
-                val s = time(server)
-                when {
-                    l == null || s == null -> null
-                    l.isAfter(s) -> SyncEngine.KEEP_LOCAL
-                    else -> SyncEngine.KEEP_SERVER
-                }
-            }
-        }
-        return ruled(choice)
+        require(report["action"]!!.jsonPrimitive.content == "conflict")
+        for (key in listOf("game", "message", "counts")) require(key in report) { key }
+        return ruleAnswer
     }
 
     fun ruled(choice: String?): String = """{"ok":true,"command":"resolve-conflict","data":""" +
@@ -364,9 +342,11 @@ class FakeRelay(val service: FakeService, val device: String = "tablet") : Relay
     ): String {
         val l = side(device, localSavedAt ?: service.now, last?.first)
         val s = side(server.device, server.time, server.number)
+        val counts = """{"uploaded":0,"downloaded":0,"deleted":0}"""
         check(local.isNotEmpty())
         return """{"ok":true,"command":"$command","data":{"game":"g","action":"conflict",""" +
-            """"server":$s,"local":$l,"message":"fake conflict","held":null}}"""
+            """"revision":null,"server":$s,"local":$l,"backup":null,"counts":$counts,""" +
+            """"message":"fake conflict","held":null}}"""
     }
 }
 

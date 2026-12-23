@@ -273,6 +273,7 @@ class SyncNowTest {
         assertTrue(engine.syncNow(title, ui).ok)
         service.pushFrom("console", mapOf("savedata/main.sav" to "console-older".toByteArray()))
         relay.localSavedAt = service.current!!.time + 120
+        relay.ruleAnswer = relay.ruled(SyncEngine.KEEP_LOCAL)
         File(userDir, "${AzaharLayout.saveDir(titleId)}/main.sav").writeText("tablet-newer")
         ui.notices.clear()
 
@@ -288,7 +289,8 @@ class SyncNowTest {
         val userDir = setupUserDir("base".toByteArray())
         val service = FakeService()
         val relay = FakeRelay(service, device = "tablet")
-        val engine = SyncEngine(relay, FileSaveFs(userDir), tmp.newFolder("work-undecided"))
+        val workDir = tmp.newFolder("work-${System.nanoTime()}")
+        val engine = SyncEngine(relay, FileSaveFs(userDir), workDir)
         assertTrue(engine.syncNow(title, RecordingPrompter()).ok)
         service.pushFrom("console", mapOf("savedata/main.sav" to "console".toByteArray()))
         File(userDir, "${AzaharLayout.saveDir(titleId)}/main.sav").writeText("tablet")
@@ -312,6 +314,50 @@ class SyncNowTest {
         assertEquals(listOf("pull"), relay.calls)
         assertEquals("tablet", readLocalSave(userDir))
         assertEquals("console", String(relay.service.current!!.files["savedata/main.sav"]!!))
+    }
+
+    /** "Sync now" as the menu runs it, with the question answered on another thread. */
+    private fun syncNowAnswering(engine: SyncEngine, vararg answers: Int?): SyncNowResult {
+        val screen = Executors.newSingleThreadExecutor()
+        try {
+            val ui = SyncNowPrompter { message, options, onAnswer ->
+                assertTrue(message.contains(title.name))
+                assertEquals(3, options.size)
+                screen.execute { answers.forEach(onAnswer) }
+            }
+            return engine.syncNow(title, ui)
+        } finally {
+            screen.shutdown()
+        }
+    }
+
+    @Test
+    fun theMenusQuestionIsAnsweredWithTheChosenOption() {
+        val (localDir, localRelay, localEngine) = undecidedConflict()
+        // The dialog's dismissal follows the button; only the first answer counts.
+        assertTrue(syncNowAnswering(localEngine, 1, null).ok)
+        assertEquals("tablet", readLocalSave(localDir))
+        assertEquals("tablet", String(localRelay.service.current!!.files["savedata/main.sav"]!!))
+
+        val (serverDir, serverRelay, serverEngine) = undecidedConflict()
+        assertTrue(syncNowAnswering(serverEngine, 0, null).ok)
+        assertEquals("console", readLocalSave(serverDir))
+        assertNull(serverRelay.service.mark)
+    }
+
+    @Test
+    fun theMenusQuestionCancelledOrGoneUnansweredChangesNothing() {
+        for (answer in listOf(2, null)) {
+            val (userDir, relay, engine) = undecidedConflict()
+
+            val result = syncNowAnswering(engine, answer)
+
+            assertEquals("conflict_cancel", result.outcome)
+            assertEquals(Words.conflictUndecided(title.name), result.notice)
+            assertEquals(listOf("pull"), relay.calls)
+            assertEquals("tablet", readLocalSave(userDir))
+            assertEquals("console", String(relay.service.current!!.files["savedata/main.sav"]!!))
+        }
     }
 
     @Test

@@ -82,6 +82,7 @@ class SaveBackupsTest {
     fun newerLocalWinsAndTheServiceCopyIsKeptAsABackup() {
         bothChanged()
         relay.localSavedAt = service.now + 1000
+        relay.ruleAnswer = relay.ruled(SyncEngine.KEEP_LOCAL)
         val backupsBefore = service.backups.size
         val ui = FakePrompter()
 
@@ -146,7 +147,7 @@ class SaveBackupsTest {
     @Test
     fun anUnparseableTimestampAsksThePlayer() {
         bothChanged()
-        relay.localSavedAt = service.now + 1000
+        relay.ruleAnswer = relay.ruled(null)
         val badTimeEngine = SyncEngine(brokenTimeRelay(), fs, work)
         val ui = FakePrompter(conflict = mutableListOf(ConflictChoice.KEEP_LOCAL))
 

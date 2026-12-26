@@ -19,3 +19,14 @@ Everything you need to work here is in this repo. The full pipeline and rules li
 12. **Licences.** The fork stays GPL-3.0 (`LICENSE.txt`). save-relay is MIT, which GPL-3.0 allows us to link: the combined Android app ships under GPL-3.0 and keeps save-relay's MIT notice with its NOTICE and licence files.
 13. **No game data, ever (M14).** No game files, ROMs, decrypted titles, CIAs or 3DS files, saves from real games, `boot9.bin`, `movable.sed`, `seeddb.bin`, `aes_keys.txt`, seeds or any other keys or dumps go into this repo, a PR, CI, a release, a log or an issue. Tests use synthetic fixtures only. The owner's own 3DS dump is for local device testing by the owner only; nothing read from it is committed or pasted.
 14. **Upstream's whitespace rules hold** in `src/` and `CMakeLists.txt` (`hooks/pre-commit`, clang-format in CI): no tabs, no trailing spaces.
+
+## Shared Foundations (`save-relay`, `universal-libs`, pipeline repo)
+
+Before designing or writing Android save-sync, thin-asset, or packaging code for our delta, pull and check our shared repos first:
+
+1. **`iannitram/save-relay`** (`<dev root>/save-relay`, public):
+   - Canonical sync engine and Android AAR (`README.md`, `docs/assets.md`, `docs/hub.md`, `docs/android.md` — pin `save-relay-<ver>-aarch64-linux-android.aar` or `-java.aar`, never both; keep MIT `NOTICE` alongside GPL-3.0). File shared-core defects back in `iannitram/save-relay`.
+2. **`universal-libs`** (`<dev root>/universal-libs`, private — tag `v0.5.0+`):
+   - Read `docs/platforms/android.md` and `docs/play-tests.md` for Android packaging, 16 KiB ELF alignment, and device test discipline; upstream game-neutral Android packaging fixes back to `universal-libs`. (Do not pull unrelated console recomp crates into this delta-only emulator fork.)
+3. **Pipeline repo (private):**
+   - Factory rules (`RULES.md`), local merge (`tools/merge-pr/merge_pr.py`), release gate (`tools/releasecheck.py`), and interactive dev-build overlay (`reference/dev-overlay-loop.md`).

@@ -3,6 +3,7 @@ add_executable(tests
     common/file_util.cpp
     common/param_package.cpp
     common/slot_vector.cpp
+    common/vector_math.cpp
     core/core_timing.cpp
     core/file_sys/path_parser.cpp
     core/hle/kernel/hle_ipc.cpp
@@ -34,7 +35,12 @@ target_link_libraries(tests PRIVATE citra_common citra_core video_core audio_cor
 target_link_libraries(tests PRIVATE ${PLATFORM_LIBRARIES} catch2 nihstro-headers Threads::Threads)
 
 if (ENABLE_LIBRETRO)
-    target_link_libraries(tests PRIVATE $<TARGET_OBJECTS:citra_libretro_common>)
+    target_sources(tests PRIVATE citra_libretro/video_views.cpp)
+    target_link_libraries(tests PRIVATE $<TARGET_OBJECTS:citra_libretro_common> libretro)
+    if (ENABLE_OPENGL)
+        # citra_libretro/emu_window/libretro_window.h includes the GL headers.
+        target_link_libraries(tests PRIVATE glad)
+    endif()
 endif()
 
 add_test(NAME tests COMMAND tests)

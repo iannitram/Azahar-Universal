@@ -55,6 +55,7 @@ import org.citra.citra_emu.utils.GraphicsUtil
 import org.citra.citra_emu.utils.Log
 import org.citra.citra_emu.utils.SystemSaveGame
 import org.citra.citra_emu.utils.ThemeUtil
+import org.citra.citra_emu.xreal.XrealPrefs
 
 class SettingsFragmentPresenter(
     private val fragmentView: SettingsFragmentView,
@@ -1123,6 +1124,42 @@ class SettingsFragmentPresenter(
                             StereoWhichDisplay.NONE.int
                 )
             )
+
+            // Azahar-Universal: XREAL One-series auto-detection and 3D SBS switching (#88).
+            if (!editingSettings.isPerApp()) {
+                val xrealContext = CitraApplication.appContext
+                val xrealAutoEnabled = XrealPrefs.isAutoModeEnabled(xrealContext)
+                add(HeaderSetting(R.string.xreal_glasses_header))
+                add(
+                    SwitchSetting(
+                        editingSettings,
+                        null,
+                        R.string.xreal_auto_mode,
+                        R.string.xreal_auto_mode_description,
+                        defaultValue = true,
+                        getValue = { XrealPrefs.isAutoModeEnabled(xrealContext) },
+                        setValue = { enabled ->
+                            XrealPrefs.setAutoModeEnabled(xrealContext, enabled)
+                        },
+                        allowRuntimeEdit = true
+                    )
+                )
+                add(
+                    SingleChoiceSetting(
+                        editingSettings,
+                        null,
+                        R.string.xreal_glasses_layout,
+                        R.string.xreal_glasses_layout_description,
+                        R.array.secondaryLayouts,
+                        R.array.secondaryLayoutValues,
+                        defaultValue = XrealPrefs.glassesLayout(xrealContext),
+                        isEnabled = xrealAutoEnabled,
+                        getValue = { XrealPrefs.glassesLayout(xrealContext) },
+                        setValue = { layout -> XrealPrefs.setGlassesLayout(xrealContext, layout) },
+                        allowRuntimeEdit = true
+                    )
+                )
+            }
 
             add(HeaderSetting(R.string.cardboard_vr))
             add(

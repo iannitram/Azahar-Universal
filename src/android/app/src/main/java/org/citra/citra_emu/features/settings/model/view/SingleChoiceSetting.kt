@@ -21,11 +21,15 @@ class SingleChoiceSetting(
     override var isEnabled: Boolean = true,
     private val getValue: (() -> Int)? = null,
     private val setValue: ((Int) -> Unit)? = null,
+    private val allowRuntimeEdit: Boolean = false,
     @StringRes override var disabledMessage: Int =
         R.string.setting_disabled_description_incompatible_setting,
     private val descriptionForValue: ((Int) -> Int)? = null
 ) : SettingsItem(setting, titleId, descriptionId) {
     override val type = TYPE_SINGLE_CHOICE
+
+    override val isEditable: Boolean
+        get() = if (allowRuntimeEdit) true else super.isEditable
 
     private val defaultDescriptionId = descriptionId
 

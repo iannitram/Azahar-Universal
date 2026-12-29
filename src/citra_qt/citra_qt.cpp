@@ -54,6 +54,7 @@
 #include "citra_qt/debugger/graphics/graphics.h"
 #include "citra_qt/debugger/graphics/graphics_breakpoints.h"
 #include "citra_qt/debugger/graphics/graphics_cmdlists.h"
+#include "citra_qt/xreal/xreal_display_controller.h"
 #ifdef ENABLE_SURFACE_VIEWER
 #include "citra_qt/debugger/debug_work_queue.h"
 #include "citra_qt/debugger/graphics/graphics_surface.h"
@@ -558,12 +559,127 @@ GMainWindow::GMainWindow(Core::System& system_)
     physical_devices = GetVulkanPhysicalDevices();
 #endif
 
+    // Azahar-Universal: XREAL One-series auto-detection and 3D SBS mode switching (#88).
+    {
+        XrealDisplayController::Callbacks xreal_callbacks;
+        xreal_callbacks.is_emulation_running = [this]() { return emulation_running; };
+        xreal_callbacks.game_window_target = [this]() -> XrealDisplayController::WindowTarget {
+            const bool single_window = ui->action_Single_Window_Mode->isChecked();
+            return {single_window ? static_cast<QWidget*>(this)
+                                  : static_cast<QWidget*>(render_window),
+                    single_window};
+        };
+        xreal_callbacks.capture_window_geometry = [this](QWidget* target, bool single_window,
+                                                         bool is_fullscreen) -> QByteArray {
+            if (single_window) {
+                return is_fullscreen ? UISettings::values.geometry : target->saveGeometry();
+            }
+            if (is_fullscreen || !target->isVisible()) {
+                return UISettings::values.renderwindow_geometry;
+            }
+            return target->saveGeometry();
+        };
+        xreal_callbacks.set_fullscreen_on_screen = [this](QWidget* target, bool single_window,
+                                                          bool enabled, QScreen* target_screen) {
+            if (!target) {
+                return;
+            }
+            if (enabled) {
+                if (single_window) {
+                    ui->menubar->hide();
+                    statusBar()->hide();
+                }
+#ifdef NEEDS_ROUND_CORNERS_FIX
+                WindowCornerManager::instance().blockRoundedCorners(target, true);
+#endif
+                if (target_screen) {
+                    target->winId();
+                    if (QWindow* wh = target->windowHandle()) {
+                        wh->setScreen(target_screen);
+                    }
+                    target->setGeometry(target_screen->geometry());
+                }
+                target->showFullScreen();
+                const QSignalBlocker blocker(ui->action_Fullscreen);
+                ui->action_Fullscreen->setChecked(true);
+            } else {
+                if (single_window) {
+                    statusBar()->setVisible(ui->action_Show_Status_Bar->isChecked());
+                    ui->menubar->show();
+                }
+#ifdef NEEDS_ROUND_CORNERS_FIX
+                WindowCornerManager::instance().blockRoundedCorners(target, false);
+#endif
+                target->showNormal();
+                const QSignalBlocker blocker(ui->action_Fullscreen);
+                ui->action_Fullscreen->setChecked(false);
+            }
+        };
+        xreal_callbacks.restore_to_primary =
+            [this](QWidget* target, bool single_window, const QByteArray& saved_geometry,
+                   bool restore_fullscreen, bool preserve_fullscreen_action,
+                   QScreen* primary_screen) {
+                if (!target) {
+                    return;
+                }
+                if (target->isFullScreen()) {
+                    if (single_window) {
+                        statusBar()->setVisible(ui->action_Show_Status_Bar->isChecked());
+                        ui->menubar->show();
+                    }
+#ifdef NEEDS_ROUND_CORNERS_FIX
+                    WindowCornerManager::instance().blockRoundedCorners(target, false);
+#endif
+                    target->showNormal();
+                }
+                {
+                    const QSignalBlocker blocker(ui->action_Fullscreen);
+                    ui->action_Fullscreen->setChecked(preserve_fullscreen_action);
+                }
+                if (primary_screen) {
+                    target->winId();
+                    if (QWindow* wh = target->windowHandle()) {
+                        wh->setScreen(primary_screen);
+                    }
+                    if (!saved_geometry.isEmpty()) {
+                        target->restoreGeometry(saved_geometry);
+                    }
+                    const QRect avail = primary_screen->availableGeometry();
+                    if (!avail.intersects(target->frameGeometry())) {
+                        target->move(avail.topLeft() + QPoint(40, 40));
+                    }
+                } else if (!saved_geometry.isEmpty()) {
+                    target->restoreGeometry(saved_geometry);
+                }
+                if (restore_fullscreen && emulation_running) {
+                    const QSignalBlocker blocker(ui->action_Fullscreen);
+                    ui->action_Fullscreen->setChecked(true);
+                    ShowFullscreen();
+                }
+            };
+        xreal_callbacks.apply_stereo_settings = [this]() {
+            system.ApplySettings();
+            if (render_window) {
+                render_window->OnFramebufferSizeChanged();
+            }
+            if (secondary_window && secondary_window->isVisible()) {
+                secondary_window->OnFramebufferSizeChanged();
+            }
+        };
+        xreal_display_controller =
+            std::make_unique<XrealDisplayController>(std::move(xreal_callbacks), this);
+        xreal_display_controller->Start();
+    }
+
     if (!game_path.isEmpty()) {
         BootGame(game_path);
     }
 }
 
 GMainWindow::~GMainWindow() {
+    if (xreal_display_controller) {
+        xreal_display_controller->Stop();
+    }
     // Will get automatically deleted otherwise
     if (!render_window->parent()) {
         delete render_window;
@@ -1742,6 +1858,9 @@ void GMainWindow::BootGame(const QString& filename) {
     if (ui->action_Fullscreen->isChecked()) {
         ShowFullscreen();
     }
+    if (xreal_display_controller) {
+        xreal_display_controller->OnEmulationStarted();
+    }
 
     OnResumeGame(true);
 }
@@ -1749,6 +1868,10 @@ void GMainWindow::BootGame(const QString& filename) {
 void GMainWindow::ShutdownGame() {
     if (!emulation_running) {
         return;
+    }
+
+    if (xreal_display_controller) {
+        xreal_display_controller->OnEmulationStopped();
     }
 
     if (ui->action_Fullscreen->isChecked()) {
@@ -3131,6 +3254,9 @@ void GMainWindow::OnLoadState() {
 void GMainWindow::OnConfigure() {
     game_list->SetDirectoryWatcherEnabled(false);
     Settings::SetConfiguringGlobal(true);
+    if (xreal_display_controller) {
+        xreal_display_controller->SuspendStereoForConfigDialog();
+    }
     ConfigureDialog configureDialog(this, hotkey_registry, system, gl_renderer, physical_devices,
                                     !multiplayer_state->IsHostingPublicRoom());
     connect(&configureDialog, &ConfigureDialog::LanguageChanged, this,
@@ -3184,6 +3310,9 @@ void GMainWindow::OnConfigure() {
         Settings::values.input_profiles = old_input_profiles;
         Settings::values.touch_from_button_maps = old_touch_from_button_maps;
         Settings::LoadProfile(old_input_profile_index);
+    }
+    if (xreal_display_controller) {
+        xreal_display_controller->OnSettingsChanged();
     }
 }
 
@@ -4332,6 +4461,10 @@ void GMainWindow::closeEvent(QCloseEvent* event) {
     if (!ConfirmClose()) {
         event->ignore();
         return;
+    }
+
+    if (xreal_display_controller) {
+        xreal_display_controller->PrepareForConfigSave();
     }
 
     UpdateUISettings();

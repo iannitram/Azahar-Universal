@@ -106,6 +106,12 @@ add_library(citra_common STATIC EXCLUDE_FROM_ALL
     x64/cpu_detect.h
     x64/xbyak_abi.h
     x64/xbyak_util.h
+    xreal/xreal_control_client.cpp
+    xreal/xreal_control_client.h
+    xreal/xreal_mode.cpp
+    xreal/xreal_mode.h
+    xreal/xreal_protocol.cpp
+    xreal/xreal_protocol.h
     zstd_compression.cpp
     zstd_compression.h
   )
@@ -157,6 +163,9 @@ create_target_directory_groups(citra_common)
 
 target_link_libraries(citra_common PUBLIC fmt microprofile Boost::boost Boost::serialization Boost::iostreams)
 target_link_libraries(citra_common PRIVATE cryptopp microtar citra_zstd)
+if (WIN32)
+  target_link_libraries(citra_common PRIVATE ws2_32 setupapi)
+endif()
 
 if ("x86_64" IN_LIST ARCHITECTURE)
     target_link_libraries(citra_common PRIVATE xbyak)

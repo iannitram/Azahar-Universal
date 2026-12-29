@@ -129,6 +129,14 @@ object NativeLibrary {
 
     external fun reloadSettings()
 
+    external fun setXrealDisplayOverride(
+        active: Boolean,
+        secondaryLayout: Int,
+        stereoMode: Int,
+        whichDisplay: Int,
+        factor3d: Int
+    )
+
     external fun getTitleId(filename: String): Long
 
     external fun getIsSystemTitle(path: String): Boolean

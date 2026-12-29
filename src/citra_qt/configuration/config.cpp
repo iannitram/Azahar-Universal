@@ -885,6 +885,14 @@ void QtConfig::ReadUIValues() {
         ReadBasicSetting(UISettings::values.mute_when_in_background);
         ReadBasicSetting(UISettings::values.hide_mouse);
         ReadBasicSetting(UISettings::values.use_on_screen_software_keyboard);
+
+        // Azahar-Universal: XREAL One-series display & SBS 3D auto-switching
+        UISettings::values.xreal_auto_display =
+            ReadSetting(QStringLiteral("xrealAutoDisplay"), true).toBool();
+        UISettings::values.xreal_auto_fullscreen =
+            ReadSetting(QStringLiteral("xrealAutoFullscreen"), true).toBool();
+        UISettings::values.xreal_last_3d_depth =
+            ReadSetting(QStringLiteral("xrealLast3dDepth"), 50U).toUInt();
     }
 
     qt_config->endGroup();
@@ -1430,6 +1438,14 @@ void QtConfig::SaveUIValues() {
         WriteBasicSetting(UISettings::values.mute_when_in_background);
         WriteBasicSetting(UISettings::values.hide_mouse);
         WriteBasicSetting(UISettings::values.use_on_screen_software_keyboard);
+
+        // Azahar-Universal: XREAL One-series display & SBS 3D auto-switching
+        WriteSetting(QStringLiteral("xrealAutoDisplay"), UISettings::values.xreal_auto_display,
+                     true);
+        WriteSetting(QStringLiteral("xrealAutoFullscreen"),
+                     UISettings::values.xreal_auto_fullscreen, true);
+        WriteSetting(QStringLiteral("xrealLast3dDepth"), UISettings::values.xreal_last_3d_depth,
+                     50U);
     }
 
     qt_config->endGroup();

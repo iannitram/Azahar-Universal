@@ -435,6 +435,23 @@
         </property>
        </widget>
       </item>
+      <item>
+       <widget class="QCheckBox" name="xreal_auto_display">
+        <property name="text">
+         <string>Auto-detect XREAL glasses (display &amp; 3D SBS mode)</string>
+        </property>
+        <property name="toolTip">
+         <string>Automatically move running games to connected XREAL glasses and switch between Flat, Half-SBS, and Full-SBS 3D modes.</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QCheckBox" name="xreal_auto_fullscreen">
+        <property name="text">
+         <string>Fullscreen game on XREAL glasses when connected</string>
+        </property>
+       </widget>
+      </item>
      </layout>
     </widget>
    </item>

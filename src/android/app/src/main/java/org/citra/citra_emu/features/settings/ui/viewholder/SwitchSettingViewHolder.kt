@@ -52,7 +52,8 @@ class SwitchSettingViewHolder(val binding: ListItemSettingSwitchBinding, adapter
 
     override fun onLongClick(clicked: View): Boolean {
         if (setting.isActive) {
-            return adapter.onLongClick(setting.setting!!, bindingAdapterPosition)
+            val backing = setting.setting ?: return false
+            return adapter.onLongClick(backing, bindingAdapterPosition)
         } else {
             adapter.onClickDisabledSetting(!setting.isEditable, setting.disabledMessage)
         }

@@ -29,6 +29,10 @@ peer: regimensocial/Citrahold-3DS | GPL-3.0 | **idea**: 3DS client, PC client an
 peer: libretro/RetroArch | GPL-3.0 | **idea**: Azahar now ships a libretro core, and RetroArch's Cloud Sync (WebDAV) covers core saves; watch whether 3DS saves sync there and how
 peer: azahar-emu/ArticBaseServer | MIT | **idea**: Azahar's own way to play from a real console's live save over the local network; not sync, but the line our docs draw (Artic Base is live and local, save-relay is offline through a cloud service)
 peer: owenlejeune/romm3ds | MIT | **idea**: a 3DS client for RomM with rollback backups per title id and "local is 2h newer" wording on its conflict screen (#6)
+peer: pocket-xr/pocket-xr | GPL-3.0 | **idea**: XREAL One / One Pro / One Pro+ (`0x3318:0x0444`) TCP `52999` control protocol (`STEREO_GET` `0x2821`, `ULTRAWIDE_GET` `0x2825`, `DP_WORKING_STATE` `0x2766`) and Android USB-Ethernet `TRANSPORT_ETHERNET` routing (#88)
+peer: 0xcaff/xr-tools | MIT | **idea**: XREAL One control channel framing and DisplayPort EDID/input-mode opcodes (#88)
+peer: Skarian/one-xr | MIT | **idea**: XREAL One / One Pro TCP `52999` control protocol notes and Android link behavior (#88)
+peer: wheaney/XRLinuxDriver | GPL-3.0 | **idea**: XREAL USB VID `0x3318` / PID table across Air and One families (#88)
 
 Other forks of azahar-emu/azahar are not listed by hand: the peer scan adds up to 5 with work of their own (R41). The search found no Azahar or Citra fork with cloud sync built in.
 

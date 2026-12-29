@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <chrono>
 #include <codecvt>
+#include <mutex>
 #include <thread>
 #include <dlfcn.h>
 
@@ -465,6 +466,36 @@ void InitializeGpuDriver(const std::string& hook_lib_dir, const std::string& cus
     vulkan_library = std::make_shared<Common::DynamicLibrary>(handle);
 #endif
 }
+
+namespace {
+
+struct XrealNativeOverride {
+    bool active = false;
+    int secondary_layout = 0;
+    int stereo_mode = 0;
+    int which_display = 0;
+    int factor_3d = -1;
+};
+
+std::mutex xreal_override_mutex;
+XrealNativeOverride xreal_override;
+
+void ApplyXrealOverrideLocked() {
+    if (!xreal_override.active) {
+        return;
+    }
+    Settings::values.secondary_display_layout =
+        static_cast<Settings::SecondaryDisplayLayout>(xreal_override.secondary_layout);
+    Settings::values.render_3d =
+        static_cast<Settings::StereoRenderOption>(xreal_override.stereo_mode);
+    Settings::values.render_3d_which_display =
+        static_cast<Settings::StereoWhichDisplay>(xreal_override.which_display);
+    if (xreal_override.factor_3d >= 0) {
+        Settings::values.factor_3d = static_cast<u32>(xreal_override.factor_3d);
+    }
+}
+
+} // namespace
 
 extern "C" {
 
@@ -1020,11 +1051,36 @@ void Java_org_citra_citra_1emu_NativeLibrary_reloadSettings([[maybe_unused]] JNI
     }
     Config cfg(program_id);
     // Load game-specific settings overlay (if a game is running)
+    {
+        std::scoped_lock lock(xreal_override_mutex);
+        ApplyXrealOverrideLocked();
+    }
 
     if (multiplayer) {
         multiplayer->UpdateCredentials();
     }
 
+    system.ApplySettings();
+}
+
+void Java_org_citra_citra_1emu_NativeLibrary_setXrealDisplayOverride(
+    [[maybe_unused]] JNIEnv* env, [[maybe_unused]] jobject obj, jboolean active,
+    jint secondary_layout, jint stereo_mode, jint which_display, jint factor_3d) {
+    Core::System& system{Core::System::GetInstance()};
+    u64 program_id{};
+    if (system.IsPoweredOn()) {
+        system.GetAppLoader().ReadProgramId(program_id);
+    }
+    Config cfg(program_id);
+    {
+        std::scoped_lock lock(xreal_override_mutex);
+        xreal_override.active = (active == JNI_TRUE);
+        xreal_override.secondary_layout = static_cast<int>(secondary_layout);
+        xreal_override.stereo_mode = static_cast<int>(stereo_mode);
+        xreal_override.which_display = static_cast<int>(which_display);
+        xreal_override.factor_3d = static_cast<int>(factor_3d);
+        ApplyXrealOverrideLocked();
+    }
     system.ApplySettings();
 }
 

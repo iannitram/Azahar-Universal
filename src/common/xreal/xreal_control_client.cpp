@@ -12,10 +12,15 @@
 #include "common/xreal/xreal_protocol.h"
 
 #ifdef _WIN32
-#include <setupapi.h>
-#include <windows.h>
+// clang-format off
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#include <windows.h>
+#include <setupapi.h>
+// clang-format on
 #else
 #include <cerrno>
 #include <arpa/inet.h>
@@ -540,7 +545,8 @@ void ControlClient::RunLoop() {
                 }
             }
 
-            if (batch_updated && (initial_published || local.stereo_state.has_value())) {
+            if (batch_updated && (initial_published || (local.stereo_state.has_value() &&
+                                                        local.ultrawide_state.has_value()))) {
                 initial_published = true;
                 PublishIfChanged(local);
             }

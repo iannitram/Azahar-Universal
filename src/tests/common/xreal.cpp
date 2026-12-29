@@ -258,12 +258,14 @@ TEST_CASE("XrealControlClient loopback receives stereo, ultrawide, and DP transi
     std::atomic<int> ultrawide_value{1};
     std::atomic<bool> send_dp_event{false};
     std::atomic<bool> server_stop{false};
+    std::atomic<int> accepted_client_fd{-1};
 
     std::thread server([&]() {
         const int client_fd = ::accept(server_fd, nullptr, nullptr);
         if (client_fd < 0) {
             return;
         }
+        accepted_client_fd.store(client_fd);
         ControlFramer req_framer;
         u8 buf[512];
         while (!server_stop.load()) {
@@ -315,8 +317,28 @@ TEST_CASE("XrealControlClient loopback receives stereo, ultrawide, and DP transi
                 (void)::send(client_fd, dp_ev.data(), dp_ev.size(), MSG_NOSIGNAL);
             }
         }
+        accepted_client_fd.store(-1);
         ::close(client_fd);
     });
+
+    struct ServerGuard {
+        std::atomic<bool>& stop;
+        std::atomic<int>& client_fd;
+        int server_fd;
+        std::thread& thread;
+        ~ServerGuard() {
+            stop.store(true);
+            const int cfd = client_fd.load();
+            if (cfd >= 0) {
+                ::shutdown(cfd, SHUT_RDWR);
+            }
+            ::shutdown(server_fd, SHUT_RDWR);
+            ::close(server_fd);
+            if (thread.joinable()) {
+                thread.join();
+            }
+        }
+    } guard{server_stop, accepted_client_fd, server_fd, server};
 
     std::mutex cv_m;
     std::condition_variable cv;
@@ -338,10 +360,10 @@ TEST_CASE("XrealControlClient loopback receives stereo, ultrawide, and DP transi
 
     {
         std::unique_lock lk(cv_m);
-        REQUIRE(cv.wait_for(lk, std::chrono::seconds(3),
-                            [&]() { return latest.link_active && latest.stereo_state == 0U; }));
+        REQUIRE(cv.wait_for(lk, std::chrono::seconds(3), [&]() {
+            return latest.link_active && latest.stereo_state == 0U && latest.ultrawide_state == 1U;
+        }));
         REQUIRE(got_initial_without_false_3d);
-        REQUIRE(latest.ultrawide_state == 1U);
     }
 
     // Flip server to 3D mode and trigger unsolicited DP_WORKING_STATE -> immediate re-poll.
@@ -358,12 +380,6 @@ TEST_CASE("XrealControlClient loopback receives stereo, ultrawide, and DP transi
     }
 
     client.Stop();
-    server_stop.store(true);
-    ::shutdown(server_fd, SHUT_RDWR);
-    ::close(server_fd);
-    if (server.joinable()) {
-        server.join();
-    }
 }
 #endif
 

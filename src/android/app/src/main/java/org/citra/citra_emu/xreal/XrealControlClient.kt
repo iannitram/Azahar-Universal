@@ -344,7 +344,9 @@ class XrealControlClient(
                         }
                     }
 
-                    if (batchUpdated && (initialPublished || local.stereoState != null)) {
+                    val readyToPublish = initialPublished ||
+                        (local.stereoState != null && local.ultrawideState != null)
+                    if (batchUpdated && readyToPublish) {
                         initialPublished = true
                         publishIfChanged(session, local)
                     }

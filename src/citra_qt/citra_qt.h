@@ -66,6 +66,7 @@ class QPushButton;
 class QSlider;
 class RegistersWidget;
 class WaitTreeWidget;
+class XrealDisplayController;
 
 namespace Camera {
 class QtMultimediaCameraHandlerFactory;
@@ -491,6 +492,8 @@ private:
     QStringList default_theme_paths;
 
     HotkeyRegistry hotkey_registry;
+
+    std::unique_ptr<XrealDisplayController> xreal_display_controller;
 
     std::shared_ptr<Camera::QtMultimediaCameraHandlerFactory> qt_cameras;
 

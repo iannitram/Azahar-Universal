@@ -190,6 +190,8 @@ add_library(citra_qt STATIC EXCLUDE_FROM_ALL
     util/spinbox.h
     util/util.cpp
     util/util.h
+    xreal/xreal_display_controller.cpp
+    xreal/xreal_display_controller.h
 )
 
 target_include_directories(citra_qt PUBLIC ${CMAKE_BINARY_DIR}/src)

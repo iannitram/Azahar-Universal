@@ -1,0 +1,356 @@
+// Copyright 2026 Azahar-Universal Contributors
+// Licensed under GPLv3 or any later version
+// Refer to the LICENSE.txt file included.
+
+#include <algorithm>
+#include <cmath>
+#include <QGuiApplication>
+#include <QMetaObject>
+#include <QScreen>
+#include <QWidget>
+#include <QWindow>
+#include "citra_qt/uisettings.h"
+#include "citra_qt/xreal/xreal_display_controller.h"
+#include "common/logging/log.h"
+#include "common/settings.h"
+#include "common/xreal/xreal_protocol.h"
+
+namespace {
+
+std::pair<u32, u32> PhysicalScreenSize(const QScreen* screen) {
+    if (!screen) {
+        return {0, 0};
+    }
+    const qreal dpr = std::max<qreal>(1.0, screen->devicePixelRatio());
+    const QSize logical = screen->size();
+    const auto width = static_cast<u32>(std::max<long>(0, std::lround(logical.width() * dpr)));
+    const auto height = static_cast<u32>(std::max<long>(0, std::lround(logical.height() * dpr)));
+    return {width, height};
+}
+
+bool MatchesXrealName(const QScreen* screen) {
+    if (!screen) {
+        return false;
+    }
+    return Common::Xreal::IsXrealDisplayName(screen->name().toStdString()) ||
+           Common::Xreal::IsXrealDisplayName(screen->manufacturer().toStdString()) ||
+           Common::Xreal::IsXrealDisplayName(screen->model().toStdString()) ||
+           Common::Xreal::IsXrealDisplayName(screen->serialNumber().toStdString());
+}
+
+bool LooksLikeXrealResolution(u32 width, u32 height) {
+    const bool fhd = (width >= 1900 && width <= 1940 && height >= 1060 && height <= 1220);
+    const bool sbs_full = (width >= 3800 && width <= 3880 && height >= 1060 && height <= 1220);
+    return fhd || sbs_full;
+}
+
+} // namespace
+
+XrealDisplayController::XrealDisplayController(Callbacks callbacks_, QObject* parent)
+    : QObject(parent), callbacks(std::move(callbacks_)),
+      tracker(UISettings::values.xreal_last_3d_depth) {
+    evaluate_debounce.setSingleShot(true);
+    evaluate_debounce.setInterval(120);
+    connect(&evaluate_debounce, &QTimer::timeout, this, &XrealDisplayController::EvaluateNow);
+
+    if (auto* app = qobject_cast<QGuiApplication*>(QCoreApplication::instance())) {
+        connect(app, &QGuiApplication::screenAdded, this, &XrealDisplayController::OnScreenAdded);
+        connect(app, &QGuiApplication::screenRemoved, this,
+                &XrealDisplayController::OnScreenRemoved);
+        connect(app, &QGuiApplication::primaryScreenChanged, this,
+                [this](QScreen*) { evaluate_debounce.start(); });
+        for (QScreen* screen : app->screens()) {
+            AttachScreenSignals(screen);
+        }
+    }
+}
+
+XrealDisplayController::~XrealDisplayController() {
+    Stop();
+}
+
+void XrealDisplayController::Start() {
+    if (started) {
+        return;
+    }
+    if (!UISettings::values.xreal_auto_display) {
+        return;
+    }
+    started = true;
+    control_client.Start([this](const Common::Xreal::ControlSnapshot&) {
+        QMetaObject::invokeMethod(
+            this, [this]() { evaluate_debounce.start(); }, Qt::QueuedConnection);
+    });
+    evaluate_debounce.start();
+}
+
+void XrealDisplayController::Stop() {
+    evaluate_debounce.stop();
+    if (!started) {
+        return;
+    }
+    started = false;
+    control_client.Stop();
+}
+
+void XrealDisplayController::OnEmulationStarted() {
+    tracker.ObserveCurrentDepth(Settings::values.factor_3d.GetValue());
+    if (tracker.LastNonZeroDepth() != UISettings::values.xreal_last_3d_depth) {
+        UISettings::values.xreal_last_3d_depth = tracker.LastNonZeroDepth();
+    }
+    if (!UISettings::values.xreal_auto_display) {
+        return;
+    }
+    if (!started) {
+        Start();
+    } else {
+        control_client.RequestImmediatePoll();
+    }
+    // Reset connection edge so starting a game while glasses are already plugged in routes it.
+    tracker.Reset();
+    routed_to_glasses = false;
+    has_saved_window_state = false;
+    EvaluateNow();
+}
+
+void XrealDisplayController::OnEmulationStopped() {
+    if (routed_to_glasses) {
+        MoveGameToPrimary(false);
+    }
+    tracker.Reset();
+    routed_to_glasses = false;
+    has_saved_window_state = false;
+    active_xreal_screen = nullptr;
+    last_applied_width = 0;
+    last_applied_height = 0;
+}
+
+void XrealDisplayController::OnSettingsChanged() {
+    tracker.ObserveCurrentDepth(Settings::values.factor_3d.GetValue());
+    if (tracker.LastNonZeroDepth() != UISettings::values.xreal_last_3d_depth) {
+        UISettings::values.xreal_last_3d_depth = tracker.LastNonZeroDepth();
+    }
+
+    if (UISettings::values.xreal_auto_display) {
+        if (!started) {
+            Start();
+        } else {
+            control_client.RequestImmediatePoll();
+            evaluate_debounce.start();
+        }
+    } else {
+        Stop();
+        tracker.Reset();
+        routed_to_glasses = false;
+        has_saved_window_state = false;
+        active_xreal_screen = nullptr;
+    }
+}
+
+void XrealDisplayController::AttachScreenSignals(QScreen* screen) {
+    if (!screen) {
+        return;
+    }
+    connect(screen, &QScreen::geometryChanged, this,
+            &XrealDisplayController::OnScreenGeometryChanged, Qt::UniqueConnection);
+    connect(
+        screen, &QScreen::physicalSizeChanged, this,
+        [this](const QSizeF&) {
+            control_client.RequestImmediatePoll();
+            evaluate_debounce.start();
+        },
+        Qt::UniqueConnection);
+}
+
+void XrealDisplayController::OnScreenAdded(QScreen* screen) {
+    AttachScreenSignals(screen);
+    if (!UISettings::values.xreal_auto_display) {
+        return;
+    }
+    control_client.RequestImmediatePoll();
+    evaluate_debounce.start();
+}
+
+void XrealDisplayController::OnScreenRemoved(QScreen* screen) {
+    if (screen == active_xreal_screen) {
+        active_xreal_screen = nullptr;
+    }
+    if (!UISettings::values.xreal_auto_display) {
+        return;
+    }
+    control_client.RequestImmediatePoll();
+    evaluate_debounce.start();
+}
+
+void XrealDisplayController::OnScreenGeometryChanged(const QRect&) {
+    if (!UISettings::values.xreal_auto_display) {
+        return;
+    }
+    control_client.RequestImmediatePoll();
+    evaluate_debounce.start();
+}
+
+QScreen* XrealDisplayController::FindXrealScreen(
+    const Common::Xreal::ControlSnapshot& snapshot) const {
+    const auto screens = QGuiApplication::screens();
+    for (QScreen* screen : screens) {
+        if (MatchesXrealName(screen)) {
+            return screen;
+        }
+    }
+
+    // Fallback: if XREAL USB or the One-series TCP control link is active, match a non-primary
+    // external display with XREAL resolution (or the sole external display).
+    if (!snapshot.link_active && !Common::Xreal::DetectXrealUsbDevice()) {
+        return nullptr;
+    }
+
+    QScreen* primary = QGuiApplication::primaryScreen();
+    QList<QScreen*> externals;
+    for (QScreen* screen : screens) {
+        if (screen != primary) {
+            externals.push_back(screen);
+        }
+    }
+    if (externals.isEmpty()) {
+        return nullptr;
+    }
+    for (QScreen* screen : externals) {
+        const auto [w, h] = PhysicalScreenSize(screen);
+        if (LooksLikeXrealResolution(w, h)) {
+            return screen;
+        }
+    }
+    if (externals.size() == 1) {
+        return externals.front();
+    }
+    return nullptr;
+}
+
+void XrealDisplayController::EvaluateNow() {
+    if (!UISettings::values.xreal_auto_display) {
+        return;
+    }
+    if (!callbacks.is_emulation_running || !callbacks.is_emulation_running()) {
+        return;
+    }
+
+    const auto snapshot = control_client.CurrentSnapshot();
+    QScreen* xreal_screen = FindXrealScreen(snapshot);
+
+    Common::Xreal::Observation obs;
+    obs.xreal_connected = (xreal_screen != nullptr);
+    if (xreal_screen != nullptr) {
+        const auto [w, h] = PhysicalScreenSize(xreal_screen);
+        obs.display_width = w;
+        obs.display_height = h;
+    }
+    obs.stereo_state = snapshot.stereo_state;
+    obs.ultrawide_state = snapshot.ultrawide_state;
+    obs.edid_mode = snapshot.edid_mode;
+
+    const auto current_stereo = Settings::values.render_3d.GetValue();
+    const u32 current_depth = Settings::values.factor_3d.GetValue();
+
+    const auto transition = tracker.Update(obs, current_stereo, current_depth);
+    if (tracker.LastNonZeroDepth() != UISettings::values.xreal_last_3d_depth) {
+        UISettings::values.xreal_last_3d_depth = tracker.LastNonZeroDepth();
+    }
+
+    const bool resolution_changed =
+        routed_to_glasses && xreal_screen != nullptr &&
+        (obs.display_width != last_applied_width || obs.display_height != last_applied_height);
+
+    if (transition.changed) {
+        LOG_INFO(Frontend,
+                 "XREAL mode transition -> {} (display={}x{}, stereo_raw={}, ultrawide_raw={}, "
+                 "edid_raw={})",
+                 Common::Xreal::DisplayModeName(transition.mode), obs.display_width,
+                 obs.display_height,
+                 obs.stereo_state.has_value() ? static_cast<int>(*obs.stereo_state) : -1,
+                 obs.ultrawide_state.has_value() ? static_cast<int>(*obs.ultrawide_state) : -1,
+                 obs.edid_mode.has_value() ? static_cast<int>(*obs.edid_mode) : -1);
+        ApplyTransition(transition, xreal_screen);
+    } else if (resolution_changed) {
+        MoveGameToGlasses(xreal_screen);
+        if (callbacks.apply_stereo_settings) {
+            callbacks.apply_stereo_settings();
+        }
+    }
+
+    if (xreal_screen != nullptr) {
+        active_xreal_screen = xreal_screen;
+        last_applied_width = obs.display_width;
+        last_applied_height = obs.display_height;
+    } else {
+        active_xreal_screen = nullptr;
+        last_applied_width = 0;
+        last_applied_height = 0;
+    }
+}
+
+void XrealDisplayController::ApplyTransition(const Common::Xreal::Transition& transition,
+                                             QScreen* xreal_screen) {
+    if (transition.route_to_glasses && xreal_screen != nullptr) {
+        MoveGameToGlasses(xreal_screen);
+    }
+
+    if (transition.update_stereo) {
+        Settings::values.render_3d = transition.target_stereo;
+        if (transition.target_factor_3d.has_value()) {
+            Settings::values.factor_3d = *transition.target_factor_3d;
+        }
+        if (callbacks.apply_stereo_settings) {
+            callbacks.apply_stereo_settings();
+        }
+    }
+
+    if (transition.route_to_primary) {
+        MoveGameToPrimary(true);
+    }
+}
+
+void XrealDisplayController::MoveGameToGlasses(QScreen* xreal_screen) {
+    if (!xreal_screen || !callbacks.game_window) {
+        return;
+    }
+    QWidget* target = callbacks.game_window();
+    if (!target) {
+        return;
+    }
+
+    if (!has_saved_window_state) {
+        saved_was_fullscreen = target->isFullScreen();
+        if (!saved_was_fullscreen) {
+            saved_window_geometry = target->saveGeometry();
+        }
+        has_saved_window_state = true;
+    }
+
+    if (target->isFullScreen() && callbacks.set_fullscreen_on_screen) {
+        callbacks.set_fullscreen_on_screen(false, xreal_screen);
+    }
+
+    target->winId();
+    if (QWindow* wh = target->windowHandle()) {
+        wh->setScreen(xreal_screen);
+    }
+    target->setGeometry(xreal_screen->geometry());
+
+    if (UISettings::values.xreal_auto_fullscreen && callbacks.set_fullscreen_on_screen) {
+        callbacks.set_fullscreen_on_screen(true, xreal_screen);
+    }
+    routed_to_glasses = true;
+}
+
+void XrealDisplayController::MoveGameToPrimary(bool allow_restore_fullscreen) {
+    QScreen* primary = QGuiApplication::primaryScreen();
+    if (callbacks.restore_to_primary) {
+        callbacks.restore_to_primary(saved_window_geometry,
+                                     allow_restore_fullscreen && saved_was_fullscreen, primary);
+    }
+    routed_to_glasses = false;
+    has_saved_window_state = false;
+    saved_was_fullscreen = false;
+    saved_window_geometry.clear();
+}

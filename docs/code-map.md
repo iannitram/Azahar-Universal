@@ -55,6 +55,9 @@ Drafted at Spec, 2026-12-05, against upstream `104e0d17c`. Refreshed 2026-12-18 
 | `src/android/app/src/debug/AndroidManifest.xml`, `.../res/xml/network_security_config.xml` | Debug builds only: cleartext HTTP allowed to `localhost` and `127.0.0.1` (no subdomains) for local Nextcloud test container | present (`#41`) |
 | `.github/workflows/android-fork.yml` | Fork CI workflow (`fork-android`): `android` (unlinked until `.aar` pin) and `android-linked` (checks out `iannitram/save-relay` at post-`rc.4` `SAVE_RELAY_REF`, builds Rust `aarch64-linux-android`, runs `ktlintCheck`, `assembleVanillaDebug`, `assembleVanillaRelWithDebInfo`, M8 APK packaging check, and `testVanillaDebugUnitTest`) | present (`#8`, `#43`, `#72`, PR `#82`) |
 | `docs/save-relay.md`, `docs/upstream-sync.md`, `docs/device-gate.md` | How to link/bump save-relay (+ `android-37.0` SDK workaround `#57`), how to merge upstream (`#7`), and the owner's hardware gate checklist (`#9`) | present (`#2`, `#7`, `#9`, `#57`, PR `#77`, PR `#79`) |
+| `src/common/xreal/` (`xreal_protocol.*`, `xreal_mode.*`, `xreal_control_client.*`) & `src/tests/common/xreal.cpp` | Shared C++ XREAL One-series protocol framer/parser (`169.254.2.1:52999` / `169.254.1.1:52999`, `STEREO_GET`, `ULTRAWIDE_GET`, `EDID_GET`, `DP_WORKING_STATE`), VID/PID (`0x3318`, incl. One Pro+ `0x0444`) & display name matcher, Flat/Half-SBS/Full-SBS state machine with 3D depth preservation, cross-platform POSIX/Winsock2 TCP client, and Catch2 tests | present (`#88`) |
+| `src/citra_qt/xreal/` (`xreal_display_controller.*`) + hooks in `citra_qt.*`, `uisettings.h`, `config.cpp`, `configure_enhancements.*` | Desktop Qt (Linux & Windows) XREAL screen hotplug/geometry detection, fullscreen routing to glasses on plug-in, automatic Flat / Half-SBS / Full-SBS 3D switching, return to primary monitor in flat mode on disconnect, and Enhancements settings toggles | present (`#88`) |
+| `org.citra.citra_emu.xreal` (`XrealProtocol.kt`, `XrealModeTracker.kt`, `XrealPrefs.kt`, `XrealControlClient.kt`, `XrealDisplayController.kt`, `res/values/xreal_strings.xml`) & JVM tests | Android XREAL detector (`DisplayManager`, `UsbManager`, `ConnectivityManager` `TRANSPORT_ETHERNET` `bindSocket` -> TCP `52999`), secondary display routing (Top Screen default, configurable in Graphics settings), automatic Flat / Half-SBS / Full-SBS 3D switching, disconnect recovery to primary screen in flat mode, and JVM unit tests | present (`#88`) |
 
 ## How save-relay is linked (#2, save-relay#375)
 
@@ -106,7 +109,7 @@ game list tap -> EmulationActivity.onCreate -> SaveSync.attach(this)
 
 ## Rules that keep the delta small
 
-- New code goes in the `saverelay` package; upstream files get only minimal hook calls so upstream merges (`#7`) stay clean.
+- New code goes in the `saverelay` and `xreal` packages/directories; upstream files get only minimal hook calls so upstream merges (`#7`) stay clean.
 - Upstream's whitespace rules hold for every file we add (`hooks/pre-commit`, clang-format and `ktlintCheck` in CI): no tabs, no trailing spaces.
 - Licence headers: new fork files carry the GPLv3 header (`Refer to the LICENSE.txt file included.`); imported peer files keep their author's header.
 - No game data, saves, keys or dumps in any file, test or log (M8; M14 in save-relay).

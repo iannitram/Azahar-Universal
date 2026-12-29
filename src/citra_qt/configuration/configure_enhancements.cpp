@@ -6,6 +6,7 @@
 #include <QListView>
 #include "citra_qt/configuration/configuration_shared.h"
 #include "citra_qt/configuration/configure_enhancements.h"
+#include "citra_qt/uisettings.h"
 #include "common/settings.h"
 #include "ui_configure_enhancements.h"
 #ifdef ENABLE_OPENGL
@@ -49,6 +50,10 @@ ConfigureEnhancements::ConfigureEnhancements(QWidget* parent)
         if (!ui->toggle_preload_textures->isEnabled())
             ui->toggle_preload_textures->setChecked(false);
     });
+
+    ui->xreal_auto_fullscreen->setEnabled(ui->xreal_auto_display->isChecked());
+    connect(ui->xreal_auto_display, &QCheckBox::toggled, this,
+            [this](bool checked) { ui->xreal_auto_fullscreen->setEnabled(checked); });
 }
 
 ConfigureEnhancements::~ConfigureEnhancements() = default;
@@ -87,6 +92,8 @@ void ConfigureEnhancements::SetConfiguration() {
     ui->toggle_preload_textures->setChecked(Settings::values.preload_textures.GetValue());
     ui->toggle_async_custom_loading->setChecked(Settings::values.async_custom_loading.GetValue());
     ui->disable_right_eye_render->setChecked(Settings::values.disable_right_eye_render.GetValue());
+    ui->xreal_auto_display->setChecked(UISettings::values.xreal_auto_display);
+    ui->xreal_auto_fullscreen->setChecked(UISettings::values.xreal_auto_fullscreen);
 }
 
 void ConfigureEnhancements::updateShaders(Settings::StereoRenderOption stereo_option) {
@@ -163,6 +170,10 @@ void ConfigureEnhancements::ApplyConfiguration() {
     ConfigurationShared::ApplyPerGameSetting(&Settings::values.disable_right_eye_render,
                                              ui->disable_right_eye_render,
                                              disable_right_eye_render);
+    if (Settings::IsConfiguringGlobal()) {
+        UISettings::values.xreal_auto_display = ui->xreal_auto_display->isChecked();
+        UISettings::values.xreal_auto_fullscreen = ui->xreal_auto_fullscreen->isChecked();
+    }
 }
 
 void ConfigureEnhancements::SetupPerGameUI() {
@@ -186,6 +197,8 @@ void ConfigureEnhancements::SetupPerGameUI() {
     ui->render_3d_combobox->setEnabled(false);
     ui->factor_3d->setEnabled(false);
     ui->mono_rendering_eye->setEnabled(false);
+    ui->xreal_auto_display->setVisible(false);
+    ui->xreal_auto_fullscreen->setVisible(false);
 
     ui->widget_shader->setVisible(false);
 

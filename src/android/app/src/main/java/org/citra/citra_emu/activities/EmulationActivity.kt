@@ -59,6 +59,7 @@ import org.citra.citra_emu.utils.PermissionsHandler
 import org.citra.citra_emu.utils.RefreshRateUtil
 import org.citra.citra_emu.utils.ThemeUtil
 import org.citra.citra_emu.viewmodel.EmulationViewModel
+import org.citra.citra_emu.xreal.XrealDisplayController
 
 class EmulationActivity : AppCompatActivity() {
     var isActivityRecreated = false
@@ -67,6 +68,7 @@ class EmulationActivity : AppCompatActivity() {
     private lateinit var screenAdjustmentUtil: ScreenAdjustmentUtil
     private lateinit var gamepadEventHandler: GamepadEventHandler
     lateinit var secondaryDisplayManager: SecondaryDisplay
+    private var xrealDisplayController: XrealDisplayController? = null
 
     private val onShutdown = Runnable {
         if (intent.getBooleanExtra("launchedFromShortcut", false)) {
@@ -134,6 +136,10 @@ class EmulationActivity : AppCompatActivity() {
 
         secondaryDisplayManager = SecondaryDisplay(this)
         secondaryDisplayManager.updateDisplay()
+        // Azahar-Universal: XREAL One-series auto-detection and 3D SBS switching (#88).
+        xrealDisplayController = XrealDisplayController(this, secondaryDisplayManager).also {
+            it.start()
+        }
 
         NativeLibrary.initMultiplayer()
 
@@ -255,6 +261,7 @@ class EmulationActivity : AppCompatActivity() {
         enableFullscreenImmersive()
         // Azahar-Universal: count a resume so a checkpoint mid-copy discards its torn save (#38).
         if (!isFinishing && !isChangingConfigurations) SaveSync.foregrounded()
+        xrealDisplayController?.onResume()
         if (isEmulationReady) {
             // If emulation is ready then unblock rotation
             isRotationBlocked = false
@@ -311,6 +318,8 @@ class EmulationActivity : AppCompatActivity() {
         NativeLibrary.playTimeManagerStop()
         isEmulationRunning = false
         instance = null
+        xrealDisplayController?.stop(restoreSettings = isFinishing)
+        xrealDisplayController = null
         secondaryDisplayManager.releasePresentation()
         secondaryDisplayManager.releaseVD()
 

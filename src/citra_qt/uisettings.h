@@ -173,6 +173,11 @@ struct Values {
     Settings::Setting<Settings::InputMappingType> controller_hotkey_maptype{
         Settings::InputMappingType::AllControllers,
         Settings::QKeys::controller_hotkey_maptype.toStdString()};
+
+    // Azahar-Universal: XREAL One-series display & SBS 3D auto-switching
+    bool xreal_auto_display = true;
+    bool xreal_auto_fullscreen = true;
+    u32 xreal_last_3d_depth = 50;
 };
 
 extern Values values;

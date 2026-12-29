@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="xreal_glasses_header">XREAL Glasses</string>
+    <string name="xreal_auto_mode">Auto-detect XREAL glasses</string>
+    <string name="xreal_auto_mode_description">Automatically route games to connected XREAL glasses and switch between Flat, Half-SBS, and Full-SBS 3D modes</string>
+    <string name="xreal_glasses_layout">XREAL glasses screen layout</string>
+    <string name="xreal_glasses_layout_description">Choose what appears on the XREAL glasses when connected (defaults to Top Screen while keeping touch controls on the device)</string>
+</resources>

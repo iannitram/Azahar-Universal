@@ -1,4 +1,4 @@
-// Copyright 2026 Azahar-Universal Contributors
+// Copyright 2026 Citra Emulator Project / Azahar Emulator Project
 // Licensed under GPLv3 or any later version
 // Refer to the LICENSE.txt file included.
 
@@ -35,11 +35,11 @@ object XrealPrefs {
     )
 
     fun setLastNonZeroDepth(context: Context, depth: Int) {
-        if (depth > 0) {
-            prefs(context)
-                .edit()
-                .putInt(KEY_LAST_NONZERO_DEPTH, XrealModeResolver.clampNonZeroDepth(depth))
-                .apply()
+        if (depth <= 0) return
+        val clamped = XrealModeResolver.clampNonZeroDepth(depth)
+        val p = prefs(context)
+        if (p.getInt(KEY_LAST_NONZERO_DEPTH, -1) != clamped) {
+            p.edit().putInt(KEY_LAST_NONZERO_DEPTH, clamped).apply()
         }
     }
 }

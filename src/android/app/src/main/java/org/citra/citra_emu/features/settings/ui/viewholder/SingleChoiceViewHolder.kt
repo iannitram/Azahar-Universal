@@ -87,7 +87,8 @@ class SingleChoiceViewHolder(val binding: ListItemSettingBinding, adapter: Setti
 
     override fun onLongClick(clicked: View): Boolean {
         if (setting.isActive) {
-            return adapter.onLongClick(setting.setting!!, bindingAdapterPosition)
+            val backing = setting.setting ?: return false
+            return adapter.onLongClick(backing, bindingAdapterPosition)
         } else {
             adapter.onClickDisabledSetting(!setting.isEditable, setting.disabledMessage)
         }

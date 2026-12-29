@@ -1,4 +1,4 @@
-// Copyright 2026 Azahar-Universal Contributors
+// Copyright 2026 Citra Emulator Project / Azahar Emulator Project
 // Licensed under GPLv3 or any later version
 // Refer to the LICENSE.txt file included.
 
@@ -9,7 +9,9 @@
 #include <functional>
 #include <mutex>
 #include <optional>
+#include <string>
 #include <thread>
+#include <vector>
 #include "common/common_types.h"
 
 namespace Common::Xreal {
@@ -32,12 +34,20 @@ struct ControlSnapshot {
 class ControlClient {
 public:
     using SnapshotCallback = std::function<void(const ControlSnapshot&)>;
+    using ProbePredicate = std::function<bool()>;
 
     ControlClient();
     ~ControlClient();
 
     ControlClient(const ControlClient&) = delete;
     ControlClient& operator=(const ControlClient&) = delete;
+
+    // Optional test/override endpoints (defaults to 169.254.2.1 / 169.254.1.1 port 52999).
+    void SetEndpoints(std::vector<std::string> hosts, u16 port);
+
+    // Optional predicate gating whether TCP probing should run when disconnected (e.g. only when
+    // >1 screen or an XREAL USB device is attached).
+    void SetProbePredicate(ProbePredicate predicate);
 
     void Start(SnapshotCallback callback);
     void Stop();
@@ -52,6 +62,9 @@ private:
     mutable std::mutex mutex;
     std::condition_variable wake_cv;
     SnapshotCallback on_snapshot;
+    ProbePredicate should_probe;
+    std::vector<std::string> control_hosts;
+    u16 control_port = 52999;
     ControlSnapshot snapshot;
 
     std::atomic<bool> running{false};

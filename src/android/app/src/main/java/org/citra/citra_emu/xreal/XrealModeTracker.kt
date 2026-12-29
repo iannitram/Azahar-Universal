@@ -1,4 +1,4 @@
-// Copyright 2026 Azahar-Universal Contributors
+// Copyright 2026 Citra Emulator Project / Azahar Emulator Project
 // Licensed under GPLv3 or any later version
 // Refer to the LICENSE.txt file included.
 
@@ -39,7 +39,7 @@ object XrealModeResolver {
     const val MAX_3D_DEPTH = 255
 
     fun isFullSbsResolution(width: Int, height: Int): Boolean =
-        width >= 3200 && height > 0 && width >= height * 3
+        width >= 1920 && height > 0 && width.toLong() >= height.toLong() * 3L
 
     fun resolveDisplayMode(observation: XrealObservation): XrealDisplayMode {
         if (!observation.xrealConnected) {

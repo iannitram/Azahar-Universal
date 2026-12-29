@@ -1,4 +1,4 @@
-// Copyright 2026 Azahar-Universal Contributors
+// Copyright 2026 Citra Emulator Project / Azahar Emulator Project
 // Licensed under GPLv3 or any later version
 // Refer to the LICENSE.txt file included.
 
@@ -45,6 +45,10 @@ bool ReadVarint(const u8* data, std::size_t size, std::size_t& offset, u64& out)
     unsigned int shift = 0;
     while (offset < size && shift < 64) {
         const u8 byte = data[offset++];
+        if (shift == 63 && (byte & 0xFEU) != 0) {
+            // 10th byte of a 64-bit varint may only carry bit 0 (no continuation or overflow bits).
+            return false;
+        }
         value |= static_cast<u64>(byte & 0x7FU) << shift;
         if ((byte & 0x80U) == 0) {
             out = value;
@@ -195,7 +199,9 @@ bool IsXrealDisplayName(std::string_view text) {
 }
 
 u32 MakeRequestTxId(u32 counter) {
-    return ((counter + 1U) & 0x7FFFFFFFU) | 0x80000000U;
+    // Keep transaction ids strictly in [1, 0x7FFFFFFF] so 0 is never emitted on wrap.
+    const u32 seq = (counter % 0x7FFFFFFFU) + 1U;
+    return seq | 0x80000000U;
 }
 
 std::vector<u8> BuildRpcGetRequest(u16 magic, u32 tx_counter) {
@@ -236,7 +242,7 @@ std::optional<RpcNumericReply> ParseRpcNumericReply(const ControlFrame& frame) {
         }
         const u64 field_num = key >> 3;
         const u64 wire_type = key & 0x7U;
-        if (field_num == 0) {
+        if (field_num == 0 || field_num > MAX_PROTO_FIELD_NUMBER) {
             return std::nullopt;
         }
         if (field_num == 4 && wire_type == 2) {
@@ -268,7 +274,7 @@ std::optional<RpcNumericReply> ParseRpcNumericReply(const ControlFrame& frame) {
         }
         const u64 field_num = key >> 3;
         const u64 wire_type = key & 0x7U;
-        if (field_num == 0) {
+        if (field_num == 0 || field_num > MAX_PROTO_FIELD_NUMBER) {
             return std::nullopt;
         }
         if (field_num == 1 && wire_type == 0) {
@@ -329,6 +335,7 @@ std::vector<ControlFrame> ControlFramer::Feed(const u8* data, std::size_t size) 
 
 void ControlFramer::Reset() {
     buffer.clear();
+    dropped_bytes = 0;
 }
 
 } // namespace Common::Xreal

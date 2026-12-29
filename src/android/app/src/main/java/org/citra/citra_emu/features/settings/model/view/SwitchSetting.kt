@@ -19,10 +19,14 @@ class SwitchSetting(
     override var isEnabled: Boolean = true,
     private val getValue: (() -> Boolean)? = null,
     private val setValue: ((Boolean) -> Unit)? = null,
+    private val allowRuntimeEdit: Boolean = false,
     @StringRes override var disabledMessage: Int =
         R.string.setting_disabled_description_incompatible_setting
 ) : SettingsItem(setting, titleId, descriptionId) {
     override val type = TYPE_SWITCH
+
+    override val isEditable: Boolean
+        get() = if (allowRuntimeEdit) true else super.isEditable
 
     val isChecked: Boolean
         get() {

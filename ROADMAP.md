@@ -4,7 +4,7 @@ From `SPEC.md` to this fork's 1.0: save-relay save sync built into Azahar on And
 
 Drafted at Spec on 2026-12-05; `SPEC.md` and the peers were approved the same day (owner ruling 2026-12-05), which added M10-M13 and their issues. Carbon audit and full roadmap revision on 2026-12-18 against `master` (`2ca48f22`).
 
-Updated: 2026-12-18
+Updated: 2026-12-28
 
 features:
 - sync-link: save-relay's Android library linked into the app, pinned with a checksum, its licence shown (#2) (release: 1.0)
@@ -55,7 +55,7 @@ All core 1.0 Android code (`M1`-`M13`, `S1`-`S2`, plus `save-relay#732` two-clou
 
 ## Milestones
 
-- **1.0:** #2-#10, #12, #15-#17, #26-#29, #36, #45, S1, S2, plus `save-relay#732` (X24) and `save-relay#733` (X25). Done when `#71`/`#72` patches apply, `save-relay` publishes the Android `.aar` (#2, #8), and the owner's device gate (#9, `docs/device-gate.md`) passes. Then save-relay's gate G12 (save-relay#399) and X27 (save-relay#735) can close.
+- **1.0:** #2-#10, #12, #15-#17, #26-#29, #36, #45, #88 (XREAL One / One Pro / One Pro+ auto-display & 3D SBS switching on Linux, Windows, and Android; owner ruling 2026-12-28), S1, S2, plus `save-relay#732` (X24) and `save-relay#733` (X25). Done when `#71`/`#72` patches apply, `save-relay` publishes the Android `.aar` (#2, #8), and the owner's device gate (#9, `docs/device-gate.md`) and XREAL hardware check (#88) pass. Then save-relay's gate G12 (save-relay#399) and X27 (save-relay#735) can close.
 - **After 1.0:** #11 (desktop Azahar on Windows and Linux, including SteamOS), plus server-side `save-relay` conflict-loser retention pruning for M12 (owner ruling 2026-12-18). Also after 1.0, outside this repo: other emulators and forks (save-relay#395), Nextcloud or Google Drive on the console (save-relay#398), and the save manager app (save-relay#403).
 - **Not planned:** macOS and iOS (owner ruling 2026-12-15: "We'll probably never run Azahar on Maco OS or iOS"). This fork builds, checks and plans nothing for them; the macOS and iOS CI jobs run only by hand (`workflow_dispatch`, #48).
 
@@ -84,7 +84,7 @@ Peer code: the Tandem import (GPL-3.0, `PEERS.md`) is the base for #3's Azahar l
 
 ## Mac, PC and Linux (R04)
 
-- **1.0 is Android only** (owner ruling 2026-12-05). Our delta touches only `src/android/`; upstream's desktop builds (Windows, Linux) and its libretro core keep building from upstream's own CI unchanged, with no sync in them; the macOS and iOS jobs run only by hand (#48).
+- **1.0:** Android save sync (`src/android/`, owner ruling 2026-12-05) plus XREAL One / One Pro / One Pro+ auto-display and Flat/Half-SBS/Full-SBS 3D switching across Linux, Windows, and Android (`src/common/xreal/`, `src/citra_qt/xreal/`, `src/android/.../xreal/`, `#88`, owner ruling 2026-12-28). Upstream's macOS and iOS CI jobs run only by hand (#48).
 - **After 1.0:** desktop Azahar sync (#11) in the Qt front end (`src/citra_qt/`) on Windows and Linux (including SteamOS), linking save-relay's desktop library; the user folder differs per OS and per package (native, Flatpak, AppImage), which save-relay#393's layout map lists.
 
 ## Risks & Mitigations

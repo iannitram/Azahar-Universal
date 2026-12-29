@@ -1,4 +1,4 @@
-// Copyright 2026 Azahar-Universal Contributors
+// Copyright 2026 Citra Emulator Project / Azahar Emulator Project
 // Licensed under GPLv3 or any later version
 // Refer to the LICENSE.txt file included.
 
@@ -14,7 +14,14 @@ import org.junit.Test
 
 class XrealModeTrackerTest {
     @Test
-    fun resolves2dUltrawideHalfSbsFullSbsAndFallback() {
+    fun resolves2dUltrawideHalfSbsFullSbsHidpiAndFallback() {
+        assertTrue(XrealModeResolver.isFullSbsResolution(3840, 1080))
+        assertTrue(XrealModeResolver.isFullSbsResolution(3840, 1200))
+        assertTrue(XrealModeResolver.isFullSbsResolution(3072, 864))
+        assertTrue(XrealModeResolver.isFullSbsResolution(2560, 720))
+        assertFalse(XrealModeResolver.isFullSbsResolution(1920, 1080))
+        assertFalse(XrealModeResolver.isFullSbsResolution(1920, 1200))
+
         assertEquals(
             XrealDisplayMode.DISCONNECTED,
             XrealModeResolver.resolveDisplayMode(XrealObservation())

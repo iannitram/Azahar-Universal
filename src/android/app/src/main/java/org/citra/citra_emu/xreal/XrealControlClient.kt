@@ -1,4 +1,4 @@
-// Copyright 2026 Azahar-Universal Contributors
+// Copyright 2026 Citra Emulator Project / Azahar Emulator Project
 // Licensed under GPLv3 or any later version
 // Refer to the LICENSE.txt file included.
 
@@ -23,20 +23,51 @@ data class XrealControlSnapshot(
     val edidMode: Int? = null
 )
 
-class XrealControlClient(context: Context) {
+class XrealControlClient(
+    context: Context,
+    private val shouldProbe: () -> Boolean = { true },
+    private val hosts: List<String> = XrealProtocol.CONTROL_HOSTS,
+    private val port: Int = XrealProtocol.CONTROL_PORT
+) {
+    private class Session(val callback: (XrealControlSnapshot) -> Unit) {
+        val lock = Object()
+        val cancelled = AtomicBoolean(false)
+        val pollRequested = AtomicBoolean(false)
+
+        @Volatile
+        var activeSocket: Socket? = null
+
+        @Volatile
+        var thread: Thread? = null
+
+        fun cancel() {
+            cancelled.set(true)
+            closeActiveSocket()
+            synchronized(lock) {
+                lock.notifyAll()
+            }
+        }
+
+        fun closeActiveSocket() {
+            val s = activeSocket
+            activeSocket = null
+            if (s != null) {
+                try {
+                    s.close()
+                } catch (_: IOException) {
+                }
+            }
+        }
+    }
+
     private val appContext = context.applicationContext
-    private val lock = Object()
-    private val running = AtomicBoolean(false)
-    private val stopRequested = AtomicBoolean(false)
-    private val pollRequested = AtomicBoolean(false)
+    private val sessionLock = Object()
+
+    @Volatile
+    private var currentSession: Session? = null
 
     @Volatile
     private var snapshot = XrealControlSnapshot()
-
-    @Volatile
-    private var onSnapshot: ((XrealControlSnapshot) -> Unit)? = null
-
-    private var worker: Thread? = null
 
     fun currentSnapshot(): XrealControlSnapshot = snapshot
 
@@ -53,46 +84,45 @@ class XrealControlClient(context: Context) {
     }
 
     fun start(callback: (XrealControlSnapshot) -> Unit) {
-        stop()
-        onSnapshot = callback
-        snapshot = XrealControlSnapshot()
-        stopRequested.set(false)
-        pollRequested.set(false)
-        running.set(true)
-        worker = Thread({ runLoop() }, "XrealControlClient").apply {
+        val session = Session(callback)
+        val previous: Session?
+        synchronized(sessionLock) {
+            previous = currentSession
+            currentSession = session
+            snapshot = XrealControlSnapshot()
+        }
+        previous?.cancel()
+        session.thread = Thread({ runLoop(session) }, "XrealControlClient").apply {
             isDaemon = true
             start()
         }
     }
 
     fun stop() {
-        if (!running.getAndSet(false)) return
-        stopRequested.set(true)
-        synchronized(lock) {
-            lock.notifyAll()
+        val previous: Session?
+        synchronized(sessionLock) {
+            previous = currentSession
+            currentSession = null
+            snapshot = XrealControlSnapshot()
         }
-        val t = worker
-        worker = null
-        if (t != null && t !== Thread.currentThread()) {
-            try {
-                t.join(1000L)
-            } catch (_: InterruptedException) {
-                Thread.currentThread().interrupt()
-            }
-        }
+        // Cancelling closes any in-flight Socket immediately, so the worker unblocks without
+        // blocking the UI thread in join().
+        previous?.cancel()
     }
 
     fun requestImmediatePoll() {
-        pollRequested.set(true)
-        synchronized(lock) {
-            lock.notifyAll()
+        val s = currentSession ?: return
+        s.pollRequested.set(true)
+        synchronized(s.lock) {
+            s.lock.notifyAll()
         }
     }
 
-    private fun publishIfChanged(next: XrealControlSnapshot) {
+    private fun publishIfChanged(session: Session, next: XrealControlSnapshot) {
+        if (session.cancelled.get() || currentSession !== session) return
         if (snapshot == next) return
         snapshot = next
-        onSnapshot?.invoke(next)
+        session.callback(next)
     }
 
     private fun ethernetNetworks(): List<Network> {
@@ -109,37 +139,48 @@ class XrealControlClient(context: Context) {
         }
     }
 
-    private fun openControlSocket(): Socket? {
+    private fun openControlSocket(session: Session): Socket? {
         val ethNetworks = ethernetNetworks()
-        // Try bound USB Ethernet networks first so Android routes link-local 169.254.x.x cleanly.
         for (network in ethNetworks) {
-            for (host in XrealProtocol.CONTROL_HOSTS) {
-                if (stopRequested.get()) return null
-                val sock = tryConnect(host, network)
+            for (host in hosts) {
+                if (session.cancelled.get()) return null
+                val sock = tryConnect(session, host, network)
                 if (sock != null) return sock
             }
         }
-        // Fallback to default routing if OS routes link-local directly.
-        for (host in XrealProtocol.CONTROL_HOSTS) {
-            if (stopRequested.get()) return null
-            val sock = tryConnect(host, null)
+        // Avoid sending unbound link-local TCP probes over default Wi-Fi/Cellular unless an XREAL
+        // USB device or display candidate is explicitly detected by shouldProbe().
+        if (ethNetworks.isEmpty() && !hasXrealUsbDevice() && !shouldProbe()) {
+            return null
+        }
+        for (host in hosts) {
+            if (session.cancelled.get()) return null
+            val sock = tryConnect(session, host, null)
             if (sock != null) return sock
         }
         return null
     }
 
-    private fun tryConnect(host: String, network: Network?): Socket? {
+    private fun tryConnect(session: Session, host: String, network: Network?): Socket? {
         val socket = Socket()
+        session.activeSocket = socket
         return try {
+            if (session.cancelled.get()) {
+                socket.close()
+                return null
+            }
             network?.bindSocket(socket)
             socket.soTimeout = READ_TIMEOUT_MS
-            socket.connect(InetSocketAddress(host, XrealProtocol.CONTROL_PORT), CONNECT_TIMEOUT_MS)
-            Log.info("[Xreal] Control channel connected to $host:${XrealProtocol.CONTROL_PORT}")
+            socket.connect(InetSocketAddress(host, port), CONNECT_TIMEOUT_MS)
+            Log.info("[Xreal] Control channel connected to $host:$port")
             socket
         } catch (_: IOException) {
             try {
                 socket.close()
             } catch (_: IOException) {
+            }
+            if (session.activeSocket === socket) {
+                session.activeSocket = null
             }
             null
         } catch (_: SecurityException) {
@@ -147,36 +188,51 @@ class XrealControlClient(context: Context) {
                 socket.close()
             } catch (_: IOException) {
             }
+            if (session.activeSocket === socket) {
+                session.activeSocket = null
+            }
             null
         }
     }
 
-    private fun runLoop() {
+    private fun waitReconnect(session: Session) {
+        synchronized(session.lock) {
+            if (!session.cancelled.get() && !session.pollRequested.getAndSet(false)) {
+                try {
+                    session.lock.wait(RECONNECT_INTERVAL_MS)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    session.cancelled.set(true)
+                }
+            }
+        }
+    }
+
+    private fun runLoop(session: Session) {
         var txCounter = 0
         val recvBuf = ByteArray(4096)
 
-        while (!stopRequested.get()) {
-            val socket = openControlSocket()
+        while (!session.cancelled.get()) {
+            if (!shouldProbe() && !hasXrealUsbDevice() && ethernetNetworks().isEmpty()) {
+                publishIfChanged(session, XrealControlSnapshot())
+                waitReconnect(session)
+                continue
+            }
+
+            val socket = openControlSocket(session)
             if (socket == null) {
-                publishIfChanged(XrealControlSnapshot())
-                synchronized(lock) {
-                    if (!stopRequested.get() && !pollRequested.getAndSet(false)) {
-                        try {
-                            lock.wait(RECONNECT_INTERVAL_MS)
-                        } catch (_: InterruptedException) {
-                            Thread.currentThread().interrupt()
-                            return
-                        }
-                    }
-                }
+                publishIfChanged(session, XrealControlSnapshot())
+                waitReconnect(session)
                 continue
             }
 
             var local = XrealControlSnapshot(linkActive = true)
-            publishIfChanged(local)
+            var initialPublished = false
+            val connectedAt = System.currentTimeMillis()
+            var lastRxAt = connectedAt
 
             val framer = XrealProtocol.ControlFramer()
-            var nextPollAt = System.currentTimeMillis()
+            var nextPollAt = connectedAt
             var linkOk = true
 
             try {
@@ -205,11 +261,22 @@ class XrealControlClient(context: Context) {
                     out.flush()
                 }
 
-                while (!stopRequested.get() && linkOk) {
+                while (!session.cancelled.get() && linkOk) {
                     val now = System.currentTimeMillis()
-                    if (pollRequested.getAndSet(false) || now >= nextPollAt) {
+                    if (session.pollRequested.getAndSet(false) || now >= nextPollAt) {
                         sendQueries()
                         nextPollAt = now + POLL_INTERVAL_MS
+                    }
+
+                    if (!initialPublished && now - connectedAt >= INITIAL_SETTLE_MS) {
+                        initialPublished = true
+                        publishIfChanged(session, local)
+                    }
+
+                    if (now - lastRxAt >= DEAD_LINK_TIMEOUT_MS) {
+                        Log.warning("[Xreal] Control channel timed out waiting for replies")
+                        linkOk = false
+                        break
                     }
 
                     val readBytes = try {
@@ -224,6 +291,16 @@ class XrealControlClient(context: Context) {
                     }
 
                     val frames = framer.feed(recvBuf, readBytes)
+                    if (framer.droppedBytes > 0L) {
+                        Log.warning("[Xreal] Control channel framing desync; reconnecting")
+                        linkOk = false
+                        break
+                    }
+                    if (frames.isNotEmpty()) {
+                        lastRxAt = System.currentTimeMillis()
+                    }
+
+                    var batchUpdated = false
                     for (frame in frames) {
                         when (frame.magic) {
                             XrealProtocol.MAGIC_DP_WORKING_STATE,
@@ -242,17 +319,20 @@ class XrealControlClient(context: Context) {
                                 if (reply == null || !reply.isReply || reply.result != 0L) {
                                     continue
                                 }
-                                val value = reply.value.toInt()
+                                val value = XrealProtocol.clampReplyValueToInt(reply.value)
                                 local = when (frame.magic) {
                                     XrealProtocol.MAGIC_STEREO_GET -> {
+                                        batchUpdated = true
                                         local.copy(stereoState = value)
                                     }
 
                                     XrealProtocol.MAGIC_ULTRAWIDE_GET -> {
+                                        batchUpdated = true
                                         local.copy(ultrawideState = value)
                                     }
 
                                     XrealProtocol.MAGIC_EDID_GET -> {
+                                        batchUpdated = true
                                         local.copy(edidMode = value)
                                     }
 
@@ -260,29 +340,32 @@ class XrealControlClient(context: Context) {
                                         local
                                     }
                                 }
-                                publishIfChanged(local)
                             }
                         }
+                    }
+
+                    if (batchUpdated && (initialPublished || local.stereoState != null)) {
+                        initialPublished = true
+                        publishIfChanged(session, local)
                     }
                 }
             } catch (_: IOException) {
                 // Socket closed or USB unplugged.
             } finally {
-                try {
-                    socket.close()
-                } catch (_: IOException) {
-                }
+                session.closeActiveSocket()
                 Log.info("[Xreal] Control channel disconnected")
-                publishIfChanged(XrealControlSnapshot())
+                publishIfChanged(session, XrealControlSnapshot())
             }
         }
     }
 
     companion object {
         private const val CONNECT_TIMEOUT_MS = 600
-        private const val READ_TIMEOUT_MS = 150
+        private const val READ_TIMEOUT_MS = 100
         private const val RECONNECT_INTERVAL_MS = 1500L
         private const val POLL_INTERVAL_MS = 1500L
         private const val EVENT_DEBOUNCE_MS = 300L
+        private const val INITIAL_SETTLE_MS = 350L
+        private const val DEAD_LINK_TIMEOUT_MS = 4500L
     }
 }

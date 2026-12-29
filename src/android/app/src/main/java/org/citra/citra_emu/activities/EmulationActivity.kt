@@ -204,6 +204,7 @@ class EmulationActivity : AppCompatActivity() {
         processGame = GameHelper.getGameFromIntent(this, intent)
         val game = processGame
         loadGameSettings(game)
+        xrealDisplayController?.onGameChanged()
 
         if (game != null && game.titleId != 0L) {
             NativeLibrary.playTimeManagerStart(game.titleId)
@@ -279,6 +280,7 @@ class EmulationActivity : AppCompatActivity() {
         // Azahar-Universal: checkpoint the save when the app goes to the background (#12). Not
         // when finishing (onDestroy pushes the quit) or rotating.
         if (!isFinishing && !isChangingConfigurations) SaveSync.checkpointCurrent()
+        xrealDisplayController?.onStop(isFinishing = isFinishing)
         secondaryDisplayManager.releasePresentation()
         super.onStop()
     }
@@ -318,7 +320,7 @@ class EmulationActivity : AppCompatActivity() {
         NativeLibrary.playTimeManagerStop()
         isEmulationRunning = false
         instance = null
-        xrealDisplayController?.stop(restoreSettings = isFinishing)
+        xrealDisplayController?.onDestroy(isFinishing = isFinishing)
         xrealDisplayController = null
         secondaryDisplayManager.releasePresentation()
         secondaryDisplayManager.releaseVD()

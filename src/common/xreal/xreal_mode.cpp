@@ -1,4 +1,4 @@
-// Copyright 2026 Azahar-Universal Contributors
+// Copyright 2026 Citra Emulator Project / Azahar Emulator Project
 // Licensed under GPLv3 or any later version
 // Refer to the LICENSE.txt file included.
 
@@ -19,9 +19,10 @@ u32 ClampNonZeroDepth(u32 depth) {
 } // namespace
 
 bool IsFullSbsResolution(u32 width, u32 height) {
-    // Full-SBS on XREAL One / One Pro / One Pro+ is 3840x1080 (or 3840x1200): >=3200px wide
-    // and roughly 32:9 aspect ratio (width >= 3 * height).
-    return width >= 3200 && height > 0 && width >= height * 3;
+    // Full-SBS on XREAL One / One Pro / One Pro+ is 3840x1080 (or 3840x1200) (~32:9 aspect ratio).
+    // Checking width >= 1920 and width >= 3 * height also handles fractional HiDPI logical sizes
+    // (e.g. 3072x864 at 125% Windows Floor DPR or 2560x720 at 150%) while excluding 1920x1080.
+    return width >= 1920 && height > 0 && static_cast<u64>(width) >= static_cast<u64>(height) * 3;
 }
 
 DisplayMode ResolveDisplayMode(const Observation& observation) {

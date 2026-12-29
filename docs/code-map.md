@@ -1,6 +1,6 @@
 # Code map
 
-This fork is upstream Azahar (`azahar-emu/azahar`, GPL-3.0) plus one delta: save-relay save sync (and mirrored-cloud extensions) in the Android app. This map covers only the delta and the upstream places it hooks into; everything else is upstream's and is not mapped here. The plan and the order of work: `ROADMAP.md`. Status words: `present` (on `master`) or `planned (#issue)`.
+This fork is upstream Azahar (`azahar-emu/azahar`, GPL-3.0) plus two fork deltas: save-relay save sync (and mirrored-cloud extensions) in the Android app, and XREAL One / One Pro / One Pro+ auto-detection & Flat/Half-SBS/Full-SBS 3D switching across Linux, Windows, and Android (`#88`, owner ruling 2026-12-28). This map covers only our deltas and the upstream places they hook into; everything else is upstream's and is not mapped here. The plan and the order of work: `ROADMAP.md`. Status words: `present` (on `master`) or `planned (#issue)`.
 
 Drafted at Spec, 2026-12-05, against upstream `104e0d17c`. Refreshed 2026-12-18 against Waves 4-13 (`PR #69`, `PR #73`, `PR #74`, `PR #75`, `PR #76`, `PR #77`, `PR #78`, `PR #79`, `PR #81`, `PR #82`): all core 1.0 Android sync, sign-in, conflict, unsafe-title skip list (S1), per-game Sync now (S2), two-cloud mirror, 3DS Game Library, `#71` Settings UI/Game Library wiring, and `#72` CI hardening are `present` on `master`, and the Game Library lists what is published through `gameFilesList` (`save-relay#733`); remaining items are the published `.aar` pin (`#2`, `#8`) and the physical New 3DS XL hardware gate (`#9`).
 
@@ -104,7 +104,7 @@ game list tap -> EmulationActivity.onCreate -> SaveSync.attach(this)
 | Platform | 1.0 | Notes |
 |---|---|---|
 | Android | our delta | minSdk 29 (upstream's); the Galaxy Tab S12+ is the gate device; phone and tablet screens both |
-| Windows, Linux (incl. SteamOS) | upstream only, no sync | built by upstream's CI as upstream ships it; desktop sync is `#11`, after 1.0, in `src/citra_qt/` |
+| Windows, Linux (incl. SteamOS) | XREAL auto-display (`#88`); no desktop save sync yet | `src/common/xreal/` + `src/citra_qt/xreal/`; desktop save sync is `#11`, after 1.0, in `src/citra_qt/` |
 | macOS, iOS | not planned | dropped by owner ruling 2026-12-15 (`#48`); upstream CI jobs run only by hand (`workflow_dispatch`) |
 
 ## Rules that keep the delta small

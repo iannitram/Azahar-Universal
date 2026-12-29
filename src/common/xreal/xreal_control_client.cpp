@@ -1,16 +1,19 @@
-// Copyright 2026 Azahar-Universal Contributors
+// Copyright 2026 Citra Emulator Project / Azahar Emulator Project
 // Licensed under GPLv3 or any later version
 // Refer to the LICENSE.txt file included.
 
 #include <algorithm>
 #include <chrono>
 #include <cstring>
+#include <limits>
 #include <vector>
 #include "common/logging/log.h"
 #include "common/xreal/xreal_control_client.h"
 #include "common/xreal/xreal_protocol.h"
 
 #ifdef _WIN32
+#include <setupapi.h>
+#include <windows.h>
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #else
@@ -95,25 +98,30 @@ struct WinsockGuard {
 
 bool WaitSocket(SocketHandle sock, bool wait_write, int timeout_ms) {
 #ifdef _WIN32
-    fd_set set;
-    FD_ZERO(&set);
-    FD_SET(sock, &set);
+    fd_set rw_set;
+    FD_ZERO(&rw_set);
+    FD_SET(sock, &rw_set);
+    fd_set err_set;
+    FD_ZERO(&err_set);
+    FD_SET(sock, &err_set);
     timeval tv{};
     tv.tv_sec = timeout_ms / 1000;
     tv.tv_usec = (timeout_ms % 1000) * 1000;
-    const int rc =
-        ::select(0, wait_write ? nullptr : &set, wait_write ? &set : nullptr, nullptr, &tv);
+    const int rc = ::select(0, wait_write ? nullptr : &rw_set, wait_write ? &rw_set : nullptr,
+                            wait_write ? &err_set : nullptr, &tv);
     return rc > 0;
 #else
     pollfd pfd{};
     pfd.fd = sock;
     pfd.events = wait_write ? POLLOUT : POLLIN;
     const int rc = ::poll(&pfd, 1, timeout_ms);
-    return rc > 0 && ((pfd.revents & (wait_write ? POLLOUT : (POLLIN | POLLHUP | POLLERR))) != 0);
+    return rc > 0 && ((pfd.revents & (wait_write ? (POLLOUT | POLLERR | POLLHUP)
+                                                 : (POLLIN | POLLHUP | POLLERR))) != 0);
 #endif
 }
 
-SocketHandle ConnectWithTimeout(const char* host, u16 port, int timeout_ms) {
+SocketHandle ConnectWithTimeout(const char* host, u16 port, int timeout_ms,
+                                const std::atomic<bool>& stop_requested) {
     SocketHandle sock = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (sock == INVALID_SOCK) {
         return INVALID_SOCK;
@@ -134,7 +142,21 @@ SocketHandle ConnectWithTimeout(const char* host, u16 port, int timeout_ms) {
 
     const int rc = ::connect(sock, reinterpret_cast<const sockaddr*>(&addr), sizeof(addr));
     if (rc != 0) {
-        if (!IsConnectInProgress() || !WaitSocket(sock, true, timeout_ms)) {
+        if (!IsConnectInProgress()) {
+            CloseSocket(sock);
+            return INVALID_SOCK;
+        }
+        int remaining = timeout_ms;
+        bool ready = false;
+        while (remaining > 0 && !stop_requested.load()) {
+            const int slice = std::min(remaining, 100);
+            if (WaitSocket(sock, true, slice)) {
+                ready = true;
+                break;
+            }
+            remaining -= slice;
+        }
+        if (!ready || stop_requested.load()) {
             CloseSocket(sock);
             return INVALID_SOCK;
         }
@@ -181,6 +203,38 @@ bool SendAll(SocketHandle sock, const std::vector<u8>& bytes) {
     return true;
 }
 
+u32 ClampReplyValueToU32(u64 value) {
+    if (value == 0) {
+        return 0;
+    }
+    return static_cast<u32>(std::min<u64>(value, std::numeric_limits<u32>::max()));
+}
+
+#ifdef _WIN32
+bool ParseHexU16(const std::wstring& s, std::size_t pos, u16& out) {
+    if (pos + 4 > s.size()) {
+        return false;
+    }
+    u16 value = 0;
+    for (std::size_t i = 0; i < 4; ++i) {
+        const wchar_t ch = s[pos + i];
+        u16 nibble = 0;
+        if (ch >= L'0' && ch <= L'9') {
+            nibble = static_cast<u16>(ch - L'0');
+        } else if (ch >= L'A' && ch <= L'F') {
+            nibble = static_cast<u16>(ch - L'A' + 10);
+        } else if (ch >= L'a' && ch <= L'f') {
+            nibble = static_cast<u16>(ch - L'a' + 10);
+        } else {
+            return false;
+        }
+        value = static_cast<u16>((value << 4) | nibble);
+    }
+    out = value;
+    return true;
+}
+#endif
+
 } // namespace
 
 bool DetectXrealUsbDevice() {
@@ -215,14 +269,58 @@ bool DetectXrealUsbDevice() {
             continue;
         }
     }
+#elif defined(_WIN32)
+    HDEVINFO dev_info =
+        SetupDiGetClassDevsW(nullptr, L"USB", nullptr, DIGCF_PRESENT | DIGCF_ALLCLASSES);
+    if (dev_info == INVALID_HANDLE_VALUE) {
+        return false;
+    }
+    bool found = false;
+    SP_DEVINFO_DATA dev_data{};
+    dev_data.cbSize = sizeof(dev_data);
+    wchar_t instance_id[512]{};
+    for (DWORD i = 0; SetupDiEnumDeviceInfo(dev_info, i, &dev_data); ++i) {
+        if (!SetupDiGetDeviceInstanceIdW(dev_info, &dev_data, instance_id, 512, nullptr)) {
+            continue;
+        }
+        const std::wstring id(instance_id);
+        const std::size_t vid_pos = id.find(L"VID_");
+        const std::size_t pid_pos = id.find(L"PID_");
+        if (vid_pos == std::wstring::npos || pid_pos == std::wstring::npos) {
+            continue;
+        }
+        u16 vid = 0;
+        u16 pid = 0;
+        if (ParseHexU16(id, vid_pos + 4, vid) && ParseHexU16(id, pid_pos + 4, pid) &&
+            IsXrealUsbDevice(vid, pid)) {
+            found = true;
+            break;
+        }
+    }
+    SetupDiDestroyDeviceInfoList(dev_info);
+    return found;
 #endif
     return false;
 }
 
-ControlClient::ControlClient() = default;
+ControlClient::ControlClient() {
+    control_hosts.assign(CONTROL_HOSTS.begin(), CONTROL_HOSTS.end());
+    control_port = CONTROL_PORT;
+}
 
 ControlClient::~ControlClient() {
     Stop();
+}
+
+void ControlClient::SetEndpoints(std::vector<std::string> hosts, u16 port) {
+    std::scoped_lock lock(mutex);
+    control_hosts = std::move(hosts);
+    control_port = port;
+}
+
+void ControlClient::SetProbePredicate(ProbePredicate predicate) {
+    std::scoped_lock lock(mutex);
+    should_probe = std::move(predicate);
 }
 
 void ControlClient::Start(SnapshotCallback callback) {
@@ -247,6 +345,8 @@ void ControlClient::Stop() {
     if (worker.joinable()) {
         worker.join();
     }
+    std::scoped_lock lock(mutex);
+    on_snapshot = nullptr;
 }
 
 void ControlClient::RequestImmediatePoll() {
@@ -283,20 +383,41 @@ void ControlClient::RunLoop() {
     constexpr auto RECONNECT_INTERVAL = std::chrono::milliseconds(1500);
     constexpr auto POLL_INTERVAL = std::chrono::milliseconds(1500);
     constexpr auto EVENT_DEBOUNCE = std::chrono::milliseconds(300);
+    constexpr auto INITIAL_SETTLE = std::chrono::milliseconds(350);
+    constexpr auto DEAD_LINK_TIMEOUT = std::chrono::milliseconds(4500);
     constexpr int CONNECT_TIMEOUT_MS = 600;
-    constexpr int READ_POLL_MS = 150;
+    constexpr int READ_POLL_MS = 100;
 
     u32 tx_counter = 0;
 
     while (!stop_requested.load()) {
+        ProbePredicate predicate_copy;
+        std::vector<std::string> hosts_copy;
+        u16 port_copy = CONTROL_PORT;
+        {
+            std::scoped_lock lock(mutex);
+            predicate_copy = should_probe;
+            hosts_copy = control_hosts;
+            port_copy = control_port;
+        }
+
+        if (predicate_copy && !predicate_copy()) {
+            PublishIfChanged(ControlSnapshot{});
+            std::unique_lock lock(mutex);
+            wake_cv.wait_for(lock, RECONNECT_INTERVAL, [this] {
+                return stop_requested.load() || poll_requested.exchange(false);
+            });
+            continue;
+        }
+
         SocketHandle sock = INVALID_SOCK;
-        for (const char* host : CONTROL_HOSTS) {
+        for (const auto& host : hosts_copy) {
             if (stop_requested.load()) {
                 break;
             }
-            sock = ConnectWithTimeout(host, CONTROL_PORT, CONNECT_TIMEOUT_MS);
+            sock = ConnectWithTimeout(host.c_str(), port_copy, CONNECT_TIMEOUT_MS, stop_requested);
             if (sock != INVALID_SOCK) {
-                LOG_INFO(Frontend, "XREAL control channel connected to {}:{}", host, CONTROL_PORT);
+                LOG_INFO(Frontend, "XREAL control channel connected to {}:{}", host, port_copy);
                 break;
             }
         }
@@ -312,10 +433,12 @@ void ControlClient::RunLoop() {
 
         ControlSnapshot local;
         local.link_active = true;
-        PublishIfChanged(local);
+        bool initial_published = false;
+        const auto connected_at = std::chrono::steady_clock::now();
+        auto last_rx_at = connected_at;
 
         ControlFramer framer;
-        auto next_poll_at = std::chrono::steady_clock::now();
+        auto next_poll_at = connected_at;
         bool link_ok = true;
 
         auto send_queries = [&]() -> bool {
@@ -334,6 +457,17 @@ void ControlClient::RunLoop() {
                     break;
                 }
                 next_poll_at = now + POLL_INTERVAL;
+            }
+
+            if (!initial_published && (now - connected_at) >= INITIAL_SETTLE) {
+                initial_published = true;
+                PublishIfChanged(local);
+            }
+
+            if ((now - last_rx_at) >= DEAD_LINK_TIMEOUT) {
+                LOG_WARNING(Frontend, "XREAL control channel timed out waiting for replies");
+                link_ok = false;
+                break;
             }
 
             if (!WaitSocket(sock, false, READ_POLL_MS)) {
@@ -366,6 +500,16 @@ void ControlClient::RunLoop() {
             }
 
             const auto frames = framer.Feed(recv_buf.data(), static_cast<std::size_t>(n));
+            if (framer.DroppedBytes() > 0) {
+                LOG_WARNING(Frontend, "XREAL control channel framing desync; reconnecting");
+                link_ok = false;
+                break;
+            }
+            if (!frames.empty()) {
+                last_rx_at = std::chrono::steady_clock::now();
+            }
+
+            bool batch_updated = false;
             for (const auto& frame : frames) {
                 if (frame.magic == MAGIC_DP_WORKING_STATE || frame.magic == MAGIC_ACTION_EVENT ||
                     frame.magic == MAGIC_KEY_STATE_CHANGE) {
@@ -382,16 +526,23 @@ void ControlClient::RunLoop() {
                     if (!reply.has_value() || !reply->is_reply || reply->result != 0) {
                         continue;
                     }
-                    const auto val = static_cast<u32>(reply->value);
+                    const u32 val = ClampReplyValueToU32(reply->value);
                     if (frame.magic == MAGIC_STEREO_GET) {
                         local.stereo_state = val;
+                        batch_updated = true;
                     } else if (frame.magic == MAGIC_ULTRAWIDE_GET) {
                         local.ultrawide_state = val;
+                        batch_updated = true;
                     } else if (frame.magic == MAGIC_EDID_GET) {
                         local.edid_mode = val;
+                        batch_updated = true;
                     }
-                    PublishIfChanged(local);
                 }
+            }
+
+            if (batch_updated && (initial_published || local.stereo_state.has_value())) {
+                initial_published = true;
+                PublishIfChanged(local);
             }
         }
 

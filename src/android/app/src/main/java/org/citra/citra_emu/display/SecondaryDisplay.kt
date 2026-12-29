@@ -70,6 +70,7 @@ class SecondaryDisplay(val context: Context) : DisplayManager.DisplayListener {
     val availableDisplays get() = getSecondaryDisplays()
     var preferredDisplayId = -1
     var currentDisplayId = -1
+    var forceEnableOverride: Boolean? = null
     internal val vd = getOrCreateVirtualDisplay(displayManager)
 
     private val rejectedDisplays = mutableSetOf<Int>()
@@ -131,13 +132,12 @@ class SecondaryDisplay(val context: Context) : DisplayManager.DisplayListener {
 
         // intentional cache a local copy to avoid frequent calls to getSecondaryDisplays()
         val secondaryDisplays = getSecondaryDisplays()
-        val displayToUse = if (secondaryDisplays.isEmpty() ||
-            // Theoretically, the NONE option is no longer selectable, but
-            // I am leaving this in for backwards compatibility
-            CitraSettings.activeSettings.get(IntSetting.SECONDARY_DISPLAY_LAYOUT) ==
-            SecondaryDisplayLayout.NONE.int ||
-            !CitraSettings.activeSettings.get(BooleanSetting.ENABLE_SECONDARY_DISPLAY)
-        ) {
+        val secondaryEnabled = forceEnableOverride ?: (
+            CitraSettings.activeSettings.get(IntSetting.SECONDARY_DISPLAY_LAYOUT) !=
+                SecondaryDisplayLayout.NONE.int &&
+                CitraSettings.activeSettings.get(BooleanSetting.ENABLE_SECONDARY_DISPLAY)
+            )
+        val displayToUse = if (secondaryDisplays.isEmpty() || !secondaryEnabled) {
             currentDisplayId = -1
             vd.display
         } else if (preferredDisplayId >= 0 &&

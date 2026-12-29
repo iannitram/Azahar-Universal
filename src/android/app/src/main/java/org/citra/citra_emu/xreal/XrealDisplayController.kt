@@ -1,4 +1,4 @@
-// Copyright 2026 Azahar-Universal Contributors
+// Copyright 2026 Citra Emulator Project / Azahar Emulator Project
 // Licensed under GPLv3 or any later version
 // Refer to the LICENSE.txt file included.
 
@@ -15,11 +15,11 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.Display
+import java.util.concurrent.atomic.AtomicBoolean
 import org.citra.citra_emu.NativeLibrary
 import org.citra.citra_emu.display.SecondaryDisplay
 import org.citra.citra_emu.display.StereoMode
 import org.citra.citra_emu.display.StereoWhichDisplay
-import org.citra.citra_emu.features.settings.model.BooleanSetting
 import org.citra.citra_emu.features.settings.model.CitraSettings
 import org.citra.citra_emu.features.settings.model.IntSetting
 import org.citra.citra_emu.utils.Log
@@ -29,26 +29,27 @@ class XrealDisplayController(
     private val secondaryDisplay: SecondaryDisplay
 ) : DisplayManager.DisplayListener {
 
-    private data class SavedSettings(
-        val secondaryEnabled: Boolean,
-        val secondaryLayout: Int,
-        val stereoMode: Int,
-        val whichDisplay: Int
-    )
-
     private val appContext = activity.applicationContext
     private val displayManager =
         appContext.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
     private val handler = Handler(Looper.getMainLooper())
-    private val controlClient = XrealControlClient(appContext)
+    private val hasExternalDisplay = AtomicBoolean(false)
+    private val controlClient = XrealControlClient(
+        context = appContext,
+        shouldProbe = { hasExternalDisplay.get() }
+    )
     private val tracker = XrealStateTracker(XrealPrefs.lastNonZeroDepth(appContext))
 
     private val evaluateRunnable = Runnable { evaluateNow() }
+    private val baselineNonXrealDisplayIds = mutableSetOf<Int>()
 
     private var started = false
     private var controlStarted = false
     private var usbReceiverRegistered = false
-    private var savedSettings: SavedSettings? = null
+    private var nativeOverrideActive = false
+    private var appliedStereoMode = StereoMode.OFF
+    private var appliedWhichDisplay = StereoWhichDisplay.NONE
+    private var appliedFactor3d: Int? = null
     private var routedDisplayId = -1
     private var lastAppliedLayout = -1
     private var lastAppliedWidth = 0
@@ -60,6 +61,7 @@ class XrealDisplayController(
             if (action == UsbManager.ACTION_USB_DEVICE_ATTACHED ||
                 action == UsbManager.ACTION_USB_DEVICE_DETACHED
             ) {
+                refreshExternalDisplayFlag()
                 controlClient.requestImmediatePoll()
                 scheduleEvaluate()
             }
@@ -69,6 +71,8 @@ class XrealDisplayController(
     fun start() {
         if (started) return
         started = true
+        captureBaselineDisplays()
+        refreshExternalDisplayFlag()
         displayManager.registerDisplayListener(this, handler)
         registerUsbReceiver()
         syncAutoModeState()
@@ -79,7 +83,71 @@ class XrealDisplayController(
             start()
             return
         }
+        refreshExternalDisplayFlag()
         syncAutoModeState()
+    }
+
+    fun onGameChanged() {
+        clearOverrides(forceFlatOnDisconnect = false)
+        tracker.reset()
+        routedDisplayId = -1
+        lastAppliedLayout = -1
+        lastAppliedWidth = 0
+        lastAppliedHeight = 0
+        if (started) {
+            scheduleEvaluate()
+        }
+    }
+
+    fun onStop(isFinishing: Boolean) {
+        handler.removeCallbacks(evaluateRunnable)
+        if (controlStarted) {
+            controlStarted = false
+            controlClient.stop()
+        }
+        if (isFinishing) {
+            clearOverrides(forceFlatOnDisconnect = false)
+            tracker.reset()
+            routedDisplayId = -1
+            lastAppliedLayout = -1
+            lastAppliedWidth = 0
+            lastAppliedHeight = 0
+        }
+    }
+
+    fun onDestroy(isFinishing: Boolean) {
+        handler.removeCallbacks(evaluateRunnable)
+        if (started) {
+            started = false
+            displayManager.unregisterDisplayListener(this)
+            unregisterUsbReceiver()
+        }
+        if (controlStarted) {
+            controlStarted = false
+            controlClient.stop()
+        }
+        if (isFinishing) {
+            clearOverrides(forceFlatOnDisconnect = false)
+        }
+        tracker.reset()
+        routedDisplayId = -1
+        lastAppliedLayout = -1
+        lastAppliedWidth = 0
+        lastAppliedHeight = 0
+    }
+
+    private fun captureBaselineDisplays() {
+        baselineNonXrealDisplayIds.clear()
+        if (controlClient.hasXrealUsbDevice()) return
+        for (display in secondaryDisplay.availableDisplays) {
+            if (!XrealProtocol.isXrealDisplayName(display.name)) {
+                baselineNonXrealDisplayIds.add(display.displayId)
+            }
+        }
+    }
+
+    private fun refreshExternalDisplayFlag() {
+        hasExternalDisplay.set(secondaryDisplay.availableDisplays.isNotEmpty())
     }
 
     private fun syncAutoModeState() {
@@ -91,46 +159,37 @@ class XrealDisplayController(
                 controlClient.requestImmediatePoll()
             }
             scheduleEvaluate()
-        } else if (controlStarted) {
-            controlStarted = false
-            controlClient.stop()
+        } else {
+            if (controlStarted) {
+                controlStarted = false
+                controlClient.stop()
+            }
+            if (nativeOverrideActive || routedDisplayId >= 0) {
+                clearOverrides(forceFlatOnDisconnect = true)
+            }
             tracker.reset()
             routedDisplayId = -1
             lastAppliedLayout = -1
+            lastAppliedWidth = 0
+            lastAppliedHeight = 0
         }
-    }
-
-    fun stop(restoreSettings: Boolean) {
-        handler.removeCallbacks(evaluateRunnable)
-        if (!started) return
-        started = false
-        displayManager.unregisterDisplayListener(this)
-        unregisterUsbReceiver()
-        if (controlStarted) {
-            controlStarted = false
-            controlClient.stop()
-        }
-        if (restoreSettings && savedSettings != null) {
-            restoreSavedSettings(forceFlat = false)
-        }
-        tracker.reset()
-        routedDisplayId = -1
-        lastAppliedLayout = -1
-        lastAppliedWidth = 0
-        lastAppliedHeight = 0
     }
 
     override fun onDisplayAdded(displayId: Int) {
+        refreshExternalDisplayFlag()
         controlClient.requestImmediatePoll()
         scheduleEvaluate()
     }
 
     override fun onDisplayRemoved(displayId: Int) {
+        baselineNonXrealDisplayIds.remove(displayId)
+        refreshExternalDisplayFlag()
         controlClient.requestImmediatePoll()
         scheduleEvaluate()
     }
 
     override fun onDisplayChanged(displayId: Int) {
+        refreshExternalDisplayFlag()
         controlClient.requestImmediatePoll()
         scheduleEvaluate()
     }
@@ -140,29 +199,35 @@ class XrealDisplayController(
         handler.postDelayed(evaluateRunnable, EVALUATE_DEBOUNCE_MS)
     }
 
+    private fun safeDisplayDimensions(display: Display): Pair<Int, Int>? {
+        val mode = runCatching { display.mode }.getOrNull() ?: return null
+        return mode.physicalWidth to mode.physicalHeight
+    }
+
     private fun findXrealDisplay(snapshot: XrealControlSnapshot): Display? {
         val displays = secondaryDisplay.availableDisplays
         if (displays.isEmpty()) return null
 
         displays.firstOrNull { XrealProtocol.isXrealDisplayName(it.name) }?.let { return it }
 
-        // Samsung/Android often labels USB-C DP Alt Mode displays "HDMI Screen". Fall back to the
-        // external display when an XREAL USB device or One-series TCP control link is present.
+        // Samsung/Android often labels USB-C DP Alt Mode displays "HDMI Screen". Fall back to a
+        // newly attached (non-baseline) external display when XREAL USB or TCP 52999 is present.
         if (!snapshot.linkActive && !controlClient.hasXrealUsbDevice()) {
             return null
         }
 
-        displays.firstOrNull { looksLikeXrealResolution(it) }?.let { return it }
-        return if (displays.size == 1) displays.first() else null
+        val candidates = displays.filter { it.displayId !in baselineNonXrealDisplayIds }
+        if (candidates.isEmpty()) return null
+
+        candidates.firstOrNull { looksLikeXrealResolution(it) }?.let { return it }
+        return if (candidates.size == 1) candidates.first() else null
     }
 
     private fun looksLikeXrealResolution(display: Display): Boolean {
-        val mode = display.mode
-        val w = mode.physicalWidth
-        val h = mode.physicalHeight
+        val (w, h) = safeDisplayDimensions(display) ?: return false
+        if (XrealModeResolver.isFullSbsResolution(w, h)) return true
         val fhd = w in 1900..1940 && h in 1060..1220
-        val fullSbs = w in 3800..3880 && h in 1060..1220
-        return fhd || fullSbs
+        return fhd
     }
 
     private fun evaluateNow() {
@@ -171,8 +236,9 @@ class XrealDisplayController(
 
         val snapshot = controlClient.currentSnapshot()
         val xrealDisplay = findXrealDisplay(snapshot)
-        val width = xrealDisplay?.mode?.physicalWidth ?: 0
-        val height = xrealDisplay?.mode?.physicalHeight ?: 0
+        val dims = xrealDisplay?.let { safeDisplayDimensions(it) }
+        val width = dims?.first ?: 0
+        val height = dims?.second ?: 0
 
         val observation = XrealObservation(
             xrealConnected = xrealDisplay != null,
@@ -184,9 +250,17 @@ class XrealDisplayController(
         )
 
         val settings = CitraSettings.activeSettings
-        val currentStereo = StereoMode.from(settings.get(IntSetting.STEREOSCOPIC_3D_MODE))
-        val currentWhich = StereoWhichDisplay.from(settings.get(IntSetting.RENDER_3D_WHICH_DISPLAY))
-        val currentDepth = settings.get(IntSetting.STEREOSCOPIC_3D_DEPTH)
+        val currentStereo = if (nativeOverrideActive) {
+            appliedStereoMode
+        } else {
+            StereoMode.from(settings.get(IntSetting.STEREOSCOPIC_3D_MODE))
+        }
+        val currentWhich = if (nativeOverrideActive) {
+            appliedWhichDisplay
+        } else {
+            StereoWhichDisplay.from(settings.get(IntSetting.RENDER_3D_WHICH_DISPLAY))
+        }
+        val currentDepth = appliedFactor3d ?: settings.get(IntSetting.STEREOSCOPIC_3D_DEPTH)
 
         val transition = tracker.update(observation, currentStereo, currentWhich, currentDepth)
         XrealPrefs.setLastNonZeroDepth(appContext, tracker.lastNonZeroDepth)
@@ -205,13 +279,18 @@ class XrealDisplayController(
                     "(display=${width}x$height, stereo_raw=${snapshot.stereoState}, " +
                     "ultrawide_raw=${snapshot.ultrawideState}, edid_raw=${snapshot.edidMode})"
             )
-            applyTransition(transition, xrealDisplay)
+            applyTransition(transition, xrealDisplay, configuredLayout)
         } else if (resolutionChanged || layoutChanged) {
-            if (layoutChanged) {
-                settings.setByCurrentState(IntSetting.SECONDARY_DISPLAY_LAYOUT, configuredLayout)
+            if (nativeOverrideActive) {
+                NativeLibrary.setXrealDisplayOverride(
+                    true,
+                    configuredLayout,
+                    appliedStereoMode.int,
+                    appliedWhichDisplay.int,
+                    appliedFactor3d ?: -1
+                )
             }
             secondaryDisplay.updateDisplay()
-            NativeLibrary.reloadSettings()
             NativeLibrary.updateFramebuffer(NativeLibrary.isPortraitMode())
         }
 
@@ -228,81 +307,62 @@ class XrealDisplayController(
         }
     }
 
-    private fun applyTransition(transition: XrealTransition, xrealDisplay: Display?) {
-        val settings = CitraSettings.activeSettings
-
-        if (transition.routeToGlasses && xrealDisplay != null) {
-            if (savedSettings == null) {
-                savedSettings = SavedSettings(
-                    secondaryEnabled = settings.get(BooleanSetting.ENABLE_SECONDARY_DISPLAY),
-                    secondaryLayout = settings.get(IntSetting.SECONDARY_DISPLAY_LAYOUT),
-                    stereoMode = settings.get(IntSetting.STEREOSCOPIC_3D_MODE),
-                    whichDisplay = settings.get(IntSetting.RENDER_3D_WHICH_DISPLAY)
-                )
-            }
-            secondaryDisplay.preferredDisplayId = xrealDisplay.displayId
-            settings.setByCurrentState(BooleanSetting.ENABLE_SECONDARY_DISPLAY, true)
-            settings.setByCurrentState(
-                IntSetting.SECONDARY_DISPLAY_LAYOUT,
-                XrealPrefs.glassesLayout(appContext)
-            )
-            secondaryDisplay.updateDisplay()
-        }
-
+    private fun applyTransition(
+        transition: XrealTransition,
+        xrealDisplay: Display?,
+        configuredLayout: Int
+    ) {
         if (transition.routeToPrimary) {
-            restoreSavedSettings(forceFlat = true)
+            clearOverrides(forceFlatOnDisconnect = true)
             return
         }
 
-        if (transition.updateStereo) {
-            settings.setByCurrentState(
-                IntSetting.STEREOSCOPIC_3D_MODE,
-                transition.targetStereoMode.int
-            )
-            settings.setByCurrentState(
-                IntSetting.RENDER_3D_WHICH_DISPLAY,
-                transition.targetWhichDisplay.int
-            )
-            transition.targetFactor3d?.let { restoredDepth ->
-                settings.setByCurrentState(IntSetting.STEREOSCOPIC_3D_DEPTH, restoredDepth)
+        if (transition.routeToGlasses && xrealDisplay != null) {
+            secondaryDisplay.preferredDisplayId = xrealDisplay.displayId
+            secondaryDisplay.forceEnableOverride = true
+            secondaryDisplay.updateDisplay()
+        }
+
+        if (transition.updateStereo || transition.routeToGlasses) {
+            appliedStereoMode = transition.targetStereoMode
+            appliedWhichDisplay = transition.targetWhichDisplay
+            if (transition.targetFactor3d != null) {
+                appliedFactor3d = transition.targetFactor3d
             }
-            NativeLibrary.reloadSettings()
+            nativeOverrideActive = true
+            NativeLibrary.setXrealDisplayOverride(
+                true,
+                configuredLayout,
+                appliedStereoMode.int,
+                appliedWhichDisplay.int,
+                appliedFactor3d ?: -1
+            )
             NativeLibrary.updateFramebuffer(NativeLibrary.isPortraitMode())
         }
     }
 
-    private fun restoreSavedSettings(forceFlat: Boolean) {
-        val settings = CitraSettings.activeSettings
-        val saved = savedSettings
-        savedSettings = null
+    private fun clearOverrides(forceFlatOnDisconnect: Boolean) {
+        val wasActive = nativeOverrideActive || secondaryDisplay.forceEnableOverride != null
+        appliedStereoMode = StereoMode.OFF
+        appliedWhichDisplay = StereoWhichDisplay.NONE
+        appliedFactor3d = null
 
         secondaryDisplay.preferredDisplayId = -1
-        if (saved != null) {
-            settings.setByCurrentState(
-                BooleanSetting.ENABLE_SECONDARY_DISPLAY,
-                if (forceFlat) false else saved.secondaryEnabled
+        secondaryDisplay.forceEnableOverride = if (forceFlatOnDisconnect) false else null
+        if (wasActive || forceFlatOnDisconnect) {
+            nativeOverrideActive = forceFlatOnDisconnect
+            secondaryDisplay.updateDisplay()
+            NativeLibrary.setXrealDisplayOverride(
+                forceFlatOnDisconnect,
+                0,
+                StereoMode.OFF.int,
+                StereoWhichDisplay.NONE.int,
+                -1
             )
-            settings.setByCurrentState(IntSetting.SECONDARY_DISPLAY_LAYOUT, saved.secondaryLayout)
-            settings.setByCurrentState(
-                IntSetting.STEREOSCOPIC_3D_MODE,
-                if (forceFlat) StereoMode.OFF.int else saved.stereoMode
-            )
-            settings.setByCurrentState(
-                IntSetting.RENDER_3D_WHICH_DISPLAY,
-                if (forceFlat) StereoWhichDisplay.NONE.int else saved.whichDisplay
-            )
-        } else if (forceFlat) {
-            settings.setByCurrentState(BooleanSetting.ENABLE_SECONDARY_DISPLAY, false)
-            settings.setByCurrentState(IntSetting.STEREOSCOPIC_3D_MODE, StereoMode.OFF.int)
-            settings.setByCurrentState(
-                IntSetting.RENDER_3D_WHICH_DISPLAY,
-                StereoWhichDisplay.NONE.int
-            )
+            NativeLibrary.updateFramebuffer(NativeLibrary.isPortraitMode())
+        } else {
+            nativeOverrideActive = false
         }
-
-        secondaryDisplay.updateDisplay()
-        NativeLibrary.reloadSettings()
-        NativeLibrary.updateFramebuffer(NativeLibrary.isPortraitMode())
     }
 
     private fun registerUsbReceiver() {

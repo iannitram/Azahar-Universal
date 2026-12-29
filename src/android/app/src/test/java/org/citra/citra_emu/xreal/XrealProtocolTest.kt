@@ -1,4 +1,4 @@
-// Copyright 2026 Azahar-Universal Contributors
+// Copyright 2026 Citra Emulator Project / Azahar Emulator Project
 // Licensed under GPLv3 or any later version
 // Refer to the LICENSE.txt file included.
 
@@ -8,6 +8,7 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -58,7 +59,11 @@ class XrealProtocolTest {
     }
 
     @Test
-    fun buildsAndParsesControlFramesAndProto3Replies() {
+    fun buildsAndParsesControlFramesProto3AndEdgeCases() {
+        assertEquals(0x80000001.toInt(), XrealProtocol.makeRequestTxId(0))
+        assertEquals(0xFFFFFFFF.toInt(), XrealProtocol.makeRequestTxId(0x7FFFFFFE))
+        assertEquals(0x80000001.toInt(), XrealProtocol.makeRequestTxId(0x7FFFFFFF))
+
         val req = XrealProtocol.buildRpcGetRequest(XrealProtocol.MAGIC_STEREO_GET, 0)
         assertArrayEquals(
             byteArrayOf(
@@ -94,6 +99,14 @@ class XrealProtocolTest {
         assertEquals(0L, reply3d.result)
         assertEquals(1L, reply3d.value)
 
+        val reqFrame = XrealProtocol.ControlFrame(
+            XrealProtocol.MAGIC_STEREO_GET,
+            byteArrayOf(0x80.toByte(), 0x00, 0x00, 0x01, 0x22, 0x00)
+        )
+        val parsedReq = XrealProtocol.parseRpcNumericReply(reqFrame)
+        assertNotNull(parsedReq)
+        assertFalse(parsedReq!!.isReply)
+
         val rejected = XrealProtocol.ControlFrame(
             XrealProtocol.MAGIC_EDID_GET,
             byteArrayOf(0x00, 0x00, 0x00, 0x03, 0x22, 0x03, 0x08, 0x91.toByte(), 0x4E)
@@ -102,8 +115,56 @@ class XrealProtocolTest {
         assertNotNull(parsedRejected)
         assertEquals(10001L, parsedRejected!!.result)
 
+        // Malformed protobufs rejected cleanly.
+        assertNull(
+            XrealProtocol.parseRpcNumericReply(
+                XrealProtocol.ControlFrame(
+                    XrealProtocol.MAGIC_STEREO_GET,
+                    byteArrayOf(0x00, 0x00, 0x00, 0x01, 0x22, 0x80.toByte())
+                )
+            )
+        )
+        assertNull(
+            XrealProtocol.parseRpcNumericReply(
+                XrealProtocol.ControlFrame(
+                    XrealProtocol.MAGIC_STEREO_GET,
+                    byteArrayOf(0x00, 0x00, 0x00, 0x01, 0x23)
+                )
+            )
+        )
+        assertNull(
+            XrealProtocol.parseRpcNumericReply(
+                XrealProtocol.ControlFrame(
+                    XrealProtocol.MAGIC_STEREO_GET,
+                    byteArrayOf(
+                        0x00, 0x00, 0x00, 0x01, 0x22, 0x0B, 0x10,
+                        0x80.toByte(), 0x80.toByte(), 0x80.toByte(), 0x80.toByte(),
+                        0x80.toByte(), 0x80.toByte(), 0x80.toByte(), 0x80.toByte(),
+                        0x80.toByte(), 0x02
+                    )
+                )
+            )
+        )
+        assertNull(
+            XrealProtocol.parseRpcNumericReply(
+                XrealProtocol.ControlFrame(
+                    XrealProtocol.MAGIC_STEREO_GET,
+                    byteArrayOf(
+                        0x00, 0x00, 0x00, 0x01, 0x22, 0x06,
+                        0x80.toByte(), 0x80.toByte(), 0x80.toByte(), 0x80.toByte(), 0x10, 0x01
+                    )
+                )
+            )
+        )
+
+        // Non-zero 64-bit values never silently truncate to 0.
+        assertEquals(0, XrealProtocol.clampReplyValueToInt(0L))
+        assertEquals(Int.MAX_VALUE, XrealProtocol.clampReplyValueToInt(0x1_0000_0000L))
+
         val bogus = byteArrayOf(0x28, 0x21, 0x7F, 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte())
         assertTrue(framer.feed(bogus).isEmpty())
         assertEquals(bogus.size.toLong(), framer.droppedBytes)
+        framer.reset()
+        assertEquals(0L, framer.droppedBytes)
     }
 }

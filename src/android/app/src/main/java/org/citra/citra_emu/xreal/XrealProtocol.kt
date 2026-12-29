@@ -1,4 +1,4 @@
-// Copyright 2026 Azahar-Universal Contributors
+// Copyright 2026 Citra Emulator Project / Azahar Emulator Project
 // Licensed under GPLv3 or any later version
 // Refer to the LICENSE.txt file included.
 
@@ -34,6 +34,7 @@ object XrealProtocol {
 
     const val FRAME_HEADER_BYTES = 6
     const val MAX_FRAME_BODY_BYTES = 1024 * 1024
+    const val MAX_PROTO_FIELD_NUMBER = 0x1FFFFFFFL
 
     // Control channel message magics (u16 big-endian).
     const val MAGIC_HEARTBEAT = 0x2710
@@ -94,7 +95,11 @@ object XrealProtocol {
         return containsBoundedToken(lowered, "xrl") || containsBoundedToken(lowered, "nrl")
     }
 
-    fun makeRequestTxId(counter: Int): Int = ((counter + 1) and 0x7FFFFFFF) or 0x80000000.toInt()
+    fun makeRequestTxId(counter: Int): Int {
+        val unsignedCounter = counter.toLong() and 0xFFFFFFFFL
+        val seq = ((unsignedCounter % 0x7FFFFFFFL) + 1L).toInt()
+        return seq or 0x80000000.toInt()
+    }
 
     fun buildRpcGetRequest(magic: Int, txCounter: Int): ByteArray {
         val txId = makeRequestTxId(txCounter)
@@ -147,9 +152,10 @@ object XrealProtocol {
         while (offset < body.size) {
             val keyRes = readVarint(body, offset, body.size) ?: return null
             offset = keyRes.nextOffset
-            val fieldNum = (keyRes.value ushr 3).toInt()
+            val rawField = keyRes.value ushr 3
             val wireType = (keyRes.value and 7L).toInt()
-            if (fieldNum <= 0) return null
+            if (rawField !in 1L..MAX_PROTO_FIELD_NUMBER) return null
+            val fieldNum = rawField.toInt()
 
             if (fieldNum == 4 && wireType == 2) {
                 val lenRes = readVarint(body, offset, body.size) ?: return null
@@ -172,9 +178,10 @@ object XrealProtocol {
         while (innerOffset < innerEnd) {
             val keyRes = readVarint(body, innerOffset, innerEnd) ?: return null
             innerOffset = keyRes.nextOffset
-            val fieldNum = (keyRes.value ushr 3).toInt()
+            val rawField = keyRes.value ushr 3
             val wireType = (keyRes.value and 7L).toInt()
-            if (fieldNum <= 0) return null
+            if (rawField !in 1L..MAX_PROTO_FIELD_NUMBER) return null
+            val fieldNum = rawField.toInt()
 
             when {
                 fieldNum == 1 && wireType == 0 -> {
@@ -204,20 +211,28 @@ object XrealProtocol {
         )
     }
 
-    class ControlFramer(private val maxBodyBytes: Int = MAX_FRAME_BODY_BYTES) {
+    fun clampReplyValueToInt(value: Long): Int = when {
+        value == 0L -> 0
+        value < 0L -> Int.MAX_VALUE
+        else -> value.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+    }
+
+    class ControlFramer(maxBodyBytes: Int = MAX_FRAME_BODY_BYTES) {
+        private val maxBodyBytes = maxBodyBytes.coerceIn(0, Int.MAX_VALUE - FRAME_HEADER_BYTES)
         private var buffer = ByteArray(4096)
         private var length = 0
         var droppedBytes: Long = 0L
             private set
 
         fun feed(chunk: ByteArray, size: Int = chunk.size): List<ControlFrame> {
-            if (size <= 0) return emptyList()
-            if (length + size > buffer.size) {
-                val nextSize = maxOf(length + size, buffer.size * 2)
+            val clamped = size.coerceAtMost(chunk.size)
+            if (clamped <= 0) return emptyList()
+            if (length + clamped > buffer.size) {
+                val nextSize = maxOf(length + clamped, buffer.size * 2)
                 buffer = buffer.copyOf(nextSize)
             }
-            System.arraycopy(chunk, 0, buffer, length, size)
-            length += size
+            System.arraycopy(chunk, 0, buffer, length, clamped)
+            length += clamped
 
             val out = ArrayList<ControlFrame>()
             var pos = 0
@@ -225,7 +240,7 @@ object XrealProtocol {
                 val magic = ((buffer[pos].toInt() and 0xFF) shl 8) or
                     (buffer[pos + 1].toInt() and 0xFF)
                 val bodyLen = readBe32Unsigned(buffer, pos + 2)
-                if (bodyLen > maxBodyBytes) {
+                if (bodyLen > maxBodyBytes.toLong()) {
                     droppedBytes += (length - pos).toLong()
                     length = 0
                     return out
@@ -249,6 +264,7 @@ object XrealProtocol {
 
         fun reset() {
             length = 0
+            droppedBytes = 0L
         }
     }
 
@@ -260,6 +276,9 @@ object XrealProtocol {
         var value = 0L
         while (offset < end && shift < 64) {
             val b = data[offset++].toInt() and 0xFF
+            if (shift == 63 && (b and 0xFE) != 0) {
+                return null
+            }
             value = value or ((b and 0x7F).toLong() shl shift)
             if ((b and 0x80) == 0) {
                 return VarintResult(value, offset)

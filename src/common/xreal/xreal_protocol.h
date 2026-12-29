@@ -1,4 +1,4 @@
-// Copyright 2026 Azahar-Universal Contributors
+// Copyright 2026 Citra Emulator Project / Azahar Emulator Project
 // Licensed under GPLv3 or any later version
 // Refer to the LICENSE.txt file included.
 
@@ -42,6 +42,7 @@ inline constexpr u16 CONTROL_PORT = 52999;
 // 6-byte big-endian frame header: magic (u16 BE) + body length (u32 BE).
 inline constexpr std::size_t FRAME_HEADER_BYTES = 6;
 inline constexpr std::size_t MAX_FRAME_BODY_BYTES = 1024 * 1024;
+inline constexpr u64 MAX_PROTO_FIELD_NUMBER = 0x1FFFFFFFULL;
 
 // Control channel message magics (big-endian u16).
 inline constexpr u16 MAGIC_HEARTBEAT = 0x2710;        // 10000
@@ -72,7 +73,7 @@ struct RpcNumericReply {
 // Matches display names, manufacturers, models, or EDID PNP IDs belonging to XREAL glasses.
 [[nodiscard]] bool IsXrealDisplayName(std::string_view text);
 
-// Encodes an RPC transaction id with the request MSB set.
+// Encodes a non-zero RPC transaction id (1..0x7FFFFFFF) with the request MSB set.
 [[nodiscard]] u32 MakeRequestTxId(u32 counter);
 
 // Builds a read-only proto3 RPC GET frame: header + tx_id (MSB set) + field 3 empty submessage.

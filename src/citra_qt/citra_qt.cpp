@@ -563,18 +563,27 @@ GMainWindow::GMainWindow(Core::System& system_)
     {
         XrealDisplayController::Callbacks xreal_callbacks;
         xreal_callbacks.is_emulation_running = [this]() { return emulation_running; };
-        xreal_callbacks.is_single_window_mode = [this]() {
-            return ui->action_Single_Window_Mode->isChecked();
-        };
-        xreal_callbacks.game_window = [this]() -> QWidget* {
-            return ui->action_Single_Window_Mode->isChecked()
-                       ? static_cast<QWidget*>(this)
-                       : static_cast<QWidget*>(render_window);
-        };
-        xreal_callbacks.set_fullscreen_on_screen = [this](bool enabled, QScreen* target_screen) {
+        xreal_callbacks.game_window_target = [this]() -> XrealDisplayController::WindowTarget {
             const bool single_window = ui->action_Single_Window_Mode->isChecked();
-            QWidget* target =
-                single_window ? static_cast<QWidget*>(this) : static_cast<QWidget*>(render_window);
+            return {single_window ? static_cast<QWidget*>(this)
+                                  : static_cast<QWidget*>(render_window),
+                    single_window};
+        };
+        xreal_callbacks.capture_window_geometry = [this](QWidget* target, bool single_window,
+                                                         bool is_fullscreen) -> QByteArray {
+            if (single_window) {
+                return is_fullscreen ? UISettings::values.geometry : target->saveGeometry();
+            }
+            if (is_fullscreen || !target->isVisible()) {
+                return UISettings::values.renderwindow_geometry;
+            }
+            return target->saveGeometry();
+        };
+        xreal_callbacks.set_fullscreen_on_screen = [this](QWidget* target, bool single_window,
+                                                          bool enabled, QScreen* target_screen) {
+            if (!target) {
+                return;
+            }
             if (enabled) {
                 if (single_window) {
                     ui->menubar->hide();
@@ -606,53 +615,55 @@ GMainWindow::GMainWindow(Core::System& system_)
                 ui->action_Fullscreen->setChecked(false);
             }
         };
-        xreal_callbacks.restore_to_primary = [this](const QByteArray& saved_geometry,
-                                                    bool restore_fullscreen,
-                                                    QScreen* primary_screen) {
-            const bool single_window = ui->action_Single_Window_Mode->isChecked();
-            QWidget* target =
-                single_window ? static_cast<QWidget*>(this) : static_cast<QWidget*>(render_window);
-            if (target->isFullScreen()) {
-                if (single_window) {
-                    statusBar()->setVisible(ui->action_Show_Status_Bar->isChecked());
-                    ui->menubar->show();
+        xreal_callbacks.restore_to_primary =
+            [this](QWidget* target, bool single_window, const QByteArray& saved_geometry,
+                   bool restore_fullscreen, bool preserve_fullscreen_action,
+                   QScreen* primary_screen) {
+                if (!target) {
+                    return;
                 }
+                if (target->isFullScreen()) {
+                    if (single_window) {
+                        statusBar()->setVisible(ui->action_Show_Status_Bar->isChecked());
+                        ui->menubar->show();
+                    }
 #ifdef NEEDS_ROUND_CORNERS_FIX
-                WindowCornerManager::instance().blockRoundedCorners(target, false);
+                    WindowCornerManager::instance().blockRoundedCorners(target, false);
 #endif
-                target->showNormal();
-                const QSignalBlocker blocker(ui->action_Fullscreen);
-                ui->action_Fullscreen->setChecked(false);
-            }
-            if (primary_screen) {
-                target->winId();
-                if (QWindow* wh = target->windowHandle()) {
-                    wh->setScreen(primary_screen);
+                    target->showNormal();
                 }
-                if (!saved_geometry.isEmpty()) {
+                {
+                    const QSignalBlocker blocker(ui->action_Fullscreen);
+                    ui->action_Fullscreen->setChecked(preserve_fullscreen_action);
+                }
+                if (primary_screen) {
+                    target->winId();
+                    if (QWindow* wh = target->windowHandle()) {
+                        wh->setScreen(primary_screen);
+                    }
+                    if (!saved_geometry.isEmpty()) {
+                        target->restoreGeometry(saved_geometry);
+                    }
+                    const QRect avail = primary_screen->availableGeometry();
+                    if (!avail.intersects(target->frameGeometry())) {
+                        target->move(avail.topLeft() + QPoint(40, 40));
+                    }
+                } else if (!saved_geometry.isEmpty()) {
                     target->restoreGeometry(saved_geometry);
                 }
-                const QRect avail = primary_screen->availableGeometry();
-                if (!avail.intersects(target->frameGeometry())) {
-                    target->move(avail.topLeft() + QPoint(40, 40));
+                if (restore_fullscreen && emulation_running) {
+                    const QSignalBlocker blocker(ui->action_Fullscreen);
+                    ui->action_Fullscreen->setChecked(true);
+                    ShowFullscreen();
                 }
-            } else if (!saved_geometry.isEmpty()) {
-                target->restoreGeometry(saved_geometry);
-            }
-            if (restore_fullscreen && emulation_running) {
-                const QSignalBlocker blocker(ui->action_Fullscreen);
-                ui->action_Fullscreen->setChecked(true);
-                ShowFullscreen();
-            }
-        };
+            };
         xreal_callbacks.apply_stereo_settings = [this]() {
             system.ApplySettings();
             if (render_window) {
-                render_window->UpdateCurrentFramebufferLayout(
-                    static_cast<unsigned>(render_window->width() *
-                                          render_window->devicePixelRatio()),
-                    static_cast<unsigned>(render_window->height() *
-                                          render_window->devicePixelRatio()));
+                render_window->OnFramebufferSizeChanged();
+            }
+            if (secondary_window && secondary_window->isVisible()) {
+                secondary_window->OnFramebufferSizeChanged();
             }
         };
         xreal_display_controller =
@@ -3243,6 +3254,9 @@ void GMainWindow::OnLoadState() {
 void GMainWindow::OnConfigure() {
     game_list->SetDirectoryWatcherEnabled(false);
     Settings::SetConfiguringGlobal(true);
+    if (xreal_display_controller) {
+        xreal_display_controller->SuspendStereoForConfigDialog();
+    }
     ConfigureDialog configureDialog(this, hotkey_registry, system, gl_renderer, physical_devices,
                                     !multiplayer_state->IsHostingPublicRoom());
     connect(&configureDialog, &ConfigureDialog::LanguageChanged, this,
@@ -3281,9 +3295,6 @@ void GMainWindow::OnConfigure() {
         emit UpdateThemedIcons();
         SyncMenuUISettings();
         game_list->RefreshGameDirectory();
-        if (xreal_display_controller) {
-            xreal_display_controller->OnSettingsChanged();
-        }
         config->Save();
         if (UISettings::values.hide_mouse && emulation_running) {
             setMouseTracking(true);
@@ -3299,6 +3310,9 @@ void GMainWindow::OnConfigure() {
         Settings::values.input_profiles = old_input_profiles;
         Settings::values.touch_from_button_maps = old_touch_from_button_maps;
         Settings::LoadProfile(old_input_profile_index);
+    }
+    if (xreal_display_controller) {
+        xreal_display_controller->OnSettingsChanged();
     }
 }
 
@@ -4447,6 +4461,10 @@ void GMainWindow::closeEvent(QCloseEvent* event) {
     if (!ConfirmClose()) {
         event->ignore();
         return;
+    }
+
+    if (xreal_display_controller) {
+        xreal_display_controller->PrepareForConfigSave();
     }
 
     UpdateUISettings();
